@@ -46,12 +46,12 @@ body_limit_bytes = 16777216
 # 后端：启用 gpu 功能时 auto 优先使用 Vulkan，否则使用 CPU。
 backend = "auto"
 
-# Output scale multiplier; 1.5 gives 525x1005 for one view.
-# 输出清晰度倍数；1.5 时单视角输出为 525x1005。
+# Default 3D output scale when the request omits definition; 1.5 gives 525x1005 for one view at the default panel size.
+# 请求未指定 definition 时使用的 3D 输出缩放倍数；按默认基准尺寸，1.5 时单视角输出为 525x1005。
 definition = 1.5
 
-# Keep true for transparent PNG background, false for white background.
-# true 保留透明 PNG 背景，false 使用白色背景。
+# Default PNG background when the request omits transparent: true for transparent, false for white.
+# 请求未指定 transparent 时使用的默认背景：true 为透明背景，false 为白色背景。
 transparent = false
 
 # Width of one view before definition scaling.
@@ -94,8 +94,8 @@ shadow = true
 # 可选的光栅化超采样倍数。
 supersample = 1
 
-# Per-render timeout in seconds.
-# 单次渲染超时时间（秒）。
+# Default render timeout in seconds when the request omits timeout; excludes profile lookups and texture downloads.
+# 请求未指定 timeout 时使用的默认渲染超时（秒）；不包含玩家资料查询和纹理下载。
 timeout_seconds = 30.0
 
 # Maximum decoded texture size accepted by the server.

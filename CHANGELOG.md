@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- Aligned 3D output more closely with SkinRenderMC: fractional `definition` scales pixel dimensions without changing framing; legacy hat filler is cleaned up; compact cape and elytra textures are padded without stretching; elytra uses its own pose; and limb depth bias improves layer ordering. Base 3D skin layers still render their original RGB as opaque, regardless of texture alpha.
+- Added `emulateGlitchColumn` (`[render].emulate_glitch_column`, default `false`) to reproduce SkinRenderMC's known one-pixel white column at the left edge of combined 3D images. Enable it only if your client already works around that column. At `definition=0.8`, the combined image is `560x536` by default or `561x536` with emulation enabled.
+- Outbound profile queries and texture downloads now honor proxy environment variables by default. Set `[network].bypass_http_proxy = true` to retain direct connections. Mojang and LittleSkin also support configurable third-party profile API bases and optional per-provider Bearer tokens.
+- Changed the default extra supersampling factor to `1`. The edge-smoothing pass remains enabled; existing explicit supersampling settings still apply.
+
 ## 0.2.1
 
 - Relaxed boolean query parsing: `transparent`, `showOuterLayer`, `showName`, and `useCape` now accept case-insensitive `true`/`false`, `1`/`0`, `yes`/`no`, `on`/`off`, `t`/`f`, and `y`/`n`. Defaults are unchanged, and JSON request fields still require JSON booleans.

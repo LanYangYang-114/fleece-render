@@ -256,7 +256,11 @@ impl RenderEngine {
         };
 
         let both = match (&front, &back) {
-            (Some(front_panel), Some(back_panel)) => Some(join_panels(front_panel, back_panel)?),
+            (Some(front_panel), Some(back_panel)) => Some(join_panels(
+                front_panel,
+                back_panel,
+                options.emulate_glitch_column,
+            )?),
             _ => None,
         };
 
@@ -456,15 +460,25 @@ impl BlurKernel {
     }
 }
 
-fn join_panels(front: &RgbaImage, back: &RgbaImage) -> Result<RgbaImage> {
+fn join_panels(
+    front: &RgbaImage,
+    back: &RgbaImage,
+    emulate_glitch_column: bool,
+) -> Result<RgbaImage> {
     if front.height() != back.height() {
         return Err(CoreError::Render(
             "front and back panels have different heights".to_owned(),
         ));
     }
-    let mut output = RgbaImage::new(front.width() + back.width(), front.height());
-    image::imageops::replace(&mut output, front, 0, 0);
-    image::imageops::replace(&mut output, back, front.width() as i64, 0);
+    let left = u32::from(emulate_glitch_column);
+    let mut output = RgbaImage::new(left + front.width() + back.width(), front.height());
+    if emulate_glitch_column {
+        for y in 0..output.height() {
+            output.put_pixel(0, y, Rgba([255, 255, 255, 255]));
+        }
+    }
+    image::imageops::replace(&mut output, front, i64::from(left), 0);
+    image::imageops::replace(&mut output, back, i64::from(left + front.width()), 0);
     Ok(output)
 }
 

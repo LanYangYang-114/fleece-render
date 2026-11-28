@@ -129,6 +129,46 @@ fn fractional_definition_preserves_reference_framing_and_has_no_splice_column() 
 }
 
 #[test]
+fn emulate_glitch_column_changes_only_the_combined_image() {
+    let engine = engine();
+    let skin = assets(None, false);
+    let mut options = RenderOptions {
+        parts: Parts::All,
+        definition: 0.8,
+        transparent: true,
+        show_name: false,
+        ..RenderOptions::default()
+    };
+    let standard = engine.render(&skin, &options).unwrap();
+    options.emulate_glitch_column = true;
+    let glitched = engine.render(&skin, &options).unwrap();
+
+    assert_eq!(glitched.front.unwrap().bytes, standard.front.unwrap().bytes);
+    assert_eq!(glitched.back.unwrap().bytes, standard.back.unwrap().bytes);
+    assert_eq!(
+        (glitched.info.panel_width, glitched.info.panel_height),
+        (280, 536)
+    );
+    assert_eq!(
+        (glitched.info.output_width, glitched.info.output_height),
+        (561, 536)
+    );
+
+    let decode = |png: fleece_render_core::RenderedImage| {
+        image::load_from_memory(&png.bytes).unwrap().to_rgba8()
+    };
+    let standard = decode(standard.both.unwrap());
+    let glitched = decode(glitched.both.unwrap());
+    assert_eq!(standard.dimensions(), (560, 536));
+    assert_eq!(glitched.dimensions(), (561, 536));
+    assert!((0..glitched.height()).all(|y| glitched.get_pixel(0, y) == &Rgba([255; 4])));
+    assert_eq!(
+        image::imageops::crop_imm(&glitched, 1, 0, 560, 536).to_image(),
+        standard
+    );
+}
+
+#[test]
 fn transparent_background_alpha_and_name_tag_are_effective() {
     let engine = engine();
     let transparent = engine

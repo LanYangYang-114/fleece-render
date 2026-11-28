@@ -22,6 +22,7 @@ fn options(transparent: bool) -> RenderOptions {
         style: AvatarStyle::ID.to_owned(),
         parts: Parts::Front,
         definition: 5.0,
+        emulate_glitch_column: true,
         transparent,
         ..RenderOptions::default()
     }

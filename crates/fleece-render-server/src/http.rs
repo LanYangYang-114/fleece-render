@@ -221,6 +221,7 @@ struct CommonQuery {
     style: Option<String>,
     definition: Option<f32>,
     transparent: Option<bool>,
+    emulate_glitch_column: Option<bool>,
     timeout: Option<f64>,
     show_outer_layer: Option<bool>,
     show_name: Option<bool>,
@@ -248,6 +249,9 @@ impl CommonQuery {
         if let Some(definition) = self.definition {
             options.definition = definition;
         }
+        if let Some(emulate_glitch_column) = self.emulate_glitch_column {
+            options.emulate_glitch_column = emulate_glitch_column;
+        }
         options.show_name = self.show_name.unwrap_or(true);
         options.name_tag = self.name_tag.clone();
         if let Some(model) = &self.model {
@@ -269,6 +273,8 @@ struct UrlQuery {
     definition: Option<f32>,
     #[serde(default, deserialize_with = "query::optional_bool")]
     transparent: Option<bool>,
+    #[serde(default, deserialize_with = "query::optional_bool")]
+    emulate_glitch_column: Option<bool>,
     timeout: Option<f64>,
     #[serde(default, deserialize_with = "query::optional_bool")]
     show_outer_layer: Option<bool>,
@@ -291,6 +297,7 @@ impl UrlQuery {
             style: self.style.clone(),
             definition: self.definition,
             transparent: self.transparent,
+            emulate_glitch_column: self.emulate_glitch_column,
             timeout: self.timeout,
             show_outer_layer: self.show_outer_layer,
             show_name: self.show_name,
@@ -307,6 +314,8 @@ struct ProfileQuery {
     definition: Option<f32>,
     #[serde(default, deserialize_with = "query::optional_bool")]
     transparent: Option<bool>,
+    #[serde(default, deserialize_with = "query::optional_bool")]
+    emulate_glitch_column: Option<bool>,
     timeout: Option<f64>,
     #[serde(default, deserialize_with = "query::optional_bool")]
     show_outer_layer: Option<bool>,
@@ -326,6 +335,7 @@ impl ProfileQuery {
             style: self.style.clone(),
             definition: self.definition,
             transparent: self.transparent,
+            emulate_glitch_column: self.emulate_glitch_column,
             timeout: self.timeout,
             show_outer_layer: self.show_outer_layer,
             show_name: self.show_name,
@@ -476,6 +486,7 @@ struct V1Options {
     style: Option<String>,
     definition: Option<f32>,
     transparent: Option<bool>,
+    emulate_glitch_column: Option<bool>,
     timeout: Option<f64>,
     show_outer_layer: Option<bool>,
     show_name: Option<bool>,
@@ -490,6 +501,7 @@ impl V1Options {
             style: self.style.clone(),
             definition: self.definition,
             transparent: self.transparent,
+            emulate_glitch_column: self.emulate_glitch_column,
             timeout: self.timeout,
             show_outer_layer: self.show_outer_layer,
             show_name: self.show_name,

@@ -9,7 +9,7 @@
 - JSON 接口返回 UTF-8 JSON；图片内容使用标准 Base64 编码。
 - `3d` 风格的 `definition` 范围是 `0.25..=5.0`。
 - `3d` 默认单视角逻辑尺寸为 `350×670`。实际宽高分别乘以 `definition` 后四舍五入；画面构图不随 `definition` 改变。`0.8` 时单图为 `280×536`，拼图为 `560×536`；`1.5` 时分别为 `525×1005` 和 `1050×1005`。
-- `front`、`back` 是单视角；`both` 直接拼接两张单图，左前右后，不补白边或缝隙；`all` 在 JSON 接口中返回三张图，在 PNG 接口中返回正反拼图。
+- `front`、`back` 是单视角；`both` 将前视图和后视图按左前右后拼接，默认不在拼图最左侧添加白列；`all` 在 JSON 接口中返回三张图，在 PNG 接口中返回正反拼图。
 - `transparent=false` 使用白色背景；`transparent=true` 保留 PNG alpha 通道。
 
 ### Bearer token 认证
@@ -85,6 +85,7 @@ Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:57680/api/v1/styles' `
 | `style` | string | `3d` | `3d` 渲染全身；`avatar` 渲染 64×64 头像，仅支持 `front`。 |
 | `definition` | number | `render.definition`（默认 `1.5`） | 输出缩放倍数，范围 `0.25..=5.0`。 |
 | `transparent` | bool | 配置值 | `true` 保留透明背景，`false` 使用白底。 |
+| `emulateGlitchColumn` | bool | `render.emulate_glitch_column`（默认 `false`） | `true` 在 3D 正反拼图的最左侧增加一列不透明白色像素，宽度加 1，高度不变。 |
 | `timeout` | number | `render.timeout_seconds`（默认 `30`） | CPU 渲染阶段的超时，单位秒；网络请求使用独立的超时设置。 |
 | `showOuterLayer` | bool | `true` | `false` 只画基础皮肤层；`true` 允许绘制外层。3D 控制帽子、外套、袖子和裤腿外层，不影响披风、鞘翅或名称标签；头像只控制帽子层。 |
 | `showName` | bool | `true` | 是否显示名称标签。 |
@@ -94,9 +95,17 @@ Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:57680/api/v1/styles' `
 
 3D 披风和鞘翅纹理接受 `2:1`、宽高相等且边长为 64 整数倍，以及 `22:17` 或 `23:11` 的紧凑布局（例如 `22×17`、`46×22`）。紧凑纹理会原样放入透明图集，不做拉伸；归一化图集宽度不得超过 4096。
 
+### 复现 SkinRenderMC 的拼图白列（Glitch Column）
+
+SkinRenderMC 原版的正反拼图有一个已知、未修复的问题：最左侧会多出一列白色像素。`emulateGlitchColumn` 会主动复现这个问题。如果你的项目已为它做了特殊处理（例如固定裁掉第一列），又不想改调用方代码，可以开启；否则保持关闭。
+
+请求中显式传入 `true` 或 `false` 会覆盖配置文件 `[render].emulate_glitch_column`；省略参数时才使用配置值。
+
+例如 `definition=0.8` 时，`POST /raw/image/both?definition=0.8&emulateGlitchColumn=true` 输出 `561×536`，设为 `false` 则为 `560×536`。白列固定为 **1 像素宽**，不随 `definition` 缩放，即使 `transparent=true` 也完全不透明。其余像素不变。`all` 中只有拼图受影响，`front`、`back` 单图和 2D 头像不受影响。`/api/v1` 在 JSON 正文传入 `"emulateGlitchColumn": true` 或 `false`。
+
 ### 查询参数中的布尔值
 
-URL 查询参数中的 `transparent`、`showOuterLayer`、`showName` 和玩家接口的 `useCape` 接受以下写法，**不区分 ASCII 大小写**：
+URL 查询参数中的 `transparent`、`emulateGlitchColumn`、`showOuterLayer`、`showName` 和玩家接口的 `useCape` 接受以下写法，**不区分 ASCII 大小写**：
 
 | 含义 | 可用值 |
 | --- | --- |

@@ -137,6 +137,8 @@ pub struct RenderOptions {
     pub parts: Parts,
     pub definition: f32,
     pub transparent: bool,
+    /// Reproduce the SkinRenderMC white-column glitch on combined 3D images only.
+    pub emulate_glitch_column: bool,
     /// Render the skin overlay (hat only for avatars), independently of equipment.
     pub show_outer_layer: bool,
     pub show_name: bool,
@@ -162,6 +164,7 @@ impl Default for RenderOptions {
             parts: Parts::Both,
             definition: 1.5,
             transparent: false,
+            emulate_glitch_column: false,
             show_outer_layer: true,
             show_name: true,
             name_tag: None,

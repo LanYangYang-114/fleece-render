@@ -117,18 +117,21 @@ async fn raw_png_endpoint_renders_png_with_metadata_headers() {
 #[tokio::test]
 async fn image_resolution_at_definition_point_eight_matches_the_logical_canvas() {
     let app = app();
-    for (view, size, dimensions) in [
-        ("front", "280x536", (280, 536)),
-        ("back", "280x536", (280, 536)),
-        ("both", "560x536", (560, 536)),
+    for (view, extra_query, size, dimensions) in [
+        ("front", "&emulateGlitchColumn=true", "280x536", (280, 536)),
+        ("back", "&emulateGlitchColumn=true", "280x536", (280, 536)),
+        ("both", "", "560x536", (560, 536)),
+        ("both", "&emulateGlitchColumn=true", "561x536", (561, 536)),
     ] {
         let response = app
             .clone()
             .oneshot(
-                Request::post(format!("/raw/image/{view}?definition=0.8&transparent=true"))
-                    .header("content-type", "image/png")
-                    .body(Body::from(SKIN))
-                    .unwrap(),
+                Request::post(format!(
+                    "/raw/image/{view}?definition=0.8&transparent=true{extra_query}"
+                ))
+                .header("content-type", "image/png")
+                .body(Body::from(SKIN))
+                .unwrap(),
             )
             .await
             .unwrap();
@@ -137,6 +140,46 @@ async fn image_resolution_at_definition_point_eight_matches_the_logical_canvas()
         let image = image::load_from_memory(&body_bytes(response).await).unwrap();
         assert_eq!((image.width(), image.height()), dimensions);
     }
+}
+
+#[tokio::test]
+async fn emulate_glitch_column_uses_config_default_and_accepts_false_overrides() {
+    let config =
+        toml::from_str("[render]\nbackend = 'cpu'\ndefinition = 0.8\nemulate_glitch_column = true")
+            .unwrap();
+    let app = build_router(AppState::new(config).unwrap());
+    for (query, expected) in [("", "561x536"), ("?emulateGlitchColumn=false", "560x536")] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/raw/image/both{query}"))
+                    .header("content-type", "image/png")
+                    .body(Body::from(SKIN))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-fleece-render-size"], expected);
+    }
+
+    let request = json!({
+        "skin": {"data": base64::engine::general_purpose::STANDARD.encode(SKIN)},
+        "emulateGlitchColumn": false,
+    });
+    let response = app
+        .oneshot(
+            Request::post("/api/v1/render/both?format=json")
+                .header("content-type", "application/json")
+                .body(Body::from(request.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
+    assert_eq!(value["backendInfo"]["outputWidth"], 560);
+    assert_eq!(value["backendInfo"]["outputHeight"], 536);
 }
 
 #[tokio::test]

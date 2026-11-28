@@ -59,7 +59,7 @@ GitHub Release 创建成功后，crates.io 和镜像各自发布。镜像复用�
 
 认证由 HTTP 服务层统一处理，位于 CORS 和请求体大小限制之前，不改变渲染核心。测试覆盖默认关闭、正确及错误凭据、`/health` 豁免、未知路径、`OPTIONS` 预检和认证前后 PNG 字节一致性。
 
-与 SkinRenderMC 做渲染对照时，使用相同纹理和共同支持的参数（例如 `definition=0.8&transparent=true`）。先比较单图尺寸和 PNG 字节；对 `both`，仅在对照副本中裁掉原图的最左一列白边，再比较解码后的 RGBA。尺寸和取景接近不代表像素匹配，两者的光栅化取整、抗锯齿、阴影、文字栅格化和 PNG 编码仍可能不同。部署时如复用旧版 TOML，需同步默认取景配置 `target_y = 0.0`、`name_tag_height = 2.0`、`name_tag_y = 19.0`、`name_tag_max_width_ratio = inf` 和 `supersample = 1`；有意自定义的值仍可保留。
+与 SkinRenderMC 做渲染对照时，使用相同纹理和共同支持的参数（例如 `definition=0.8&transparent=true`）。先比较单图尺寸和 PNG 字节；对 `both`，可仅在对照副本中裁掉原图的最左一列白边，或在本服务启用 `emulateGlitchColumn` 再比较解码后的 RGBA。回归测试校验白列为不透明白色、移除它后像素与默认拼图一致，并检查请求对配置默认值的覆盖。尺寸和取景接近不代表像素匹配，两者的光栅化取整、抗锯齿、阴影、文字栅格化和 PNG 编码仍可能不同。部署时如复用旧版 TOML，需同步默认取景配置 `target_y = 0.0`、`name_tag_height = 2.0`、`name_tag_y = 19.0`、`name_tag_max_width_ratio = inf` 和 `supersample = 1`；有意自定义的值仍可保留。
 
 查看透明 PNG 时应检查 alpha 通道，而不是依据查看器的底色判断。需要生成本地测试图片时，可使用 [API 文档中的原始图片示例](API.md#5-raw-图片输入)。
 

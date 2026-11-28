@@ -54,6 +54,10 @@ definition = 1.5
 # 请求未指定 transparent 时使用的默认背景：true 为透明背景，false 为白色背景。
 transparent = false
 
+# Default when emulateGlitchColumn is omitted: reproduce SkinRenderMC's known white-column glitch for clients that already work around it.
+# 请求未指定 emulateGlitchColumn 时的默认值；开启时复现 SkinRenderMC 拼图最左侧多出一列白色像素的已知问题，方便已有规避逻辑的客户端无需改代码。
+emulate_glitch_column = false
+
 # Width of one view before definition scaling.
 # 单个视角在清晰度缩放前的宽度。
 panel_width = 350

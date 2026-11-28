@@ -93,6 +93,7 @@ pub struct RenderConfig {
     pub backend: String,
     pub definition: f32,
     pub transparent: bool,
+    pub emulate_glitch_column: bool,
     pub panel_width: u32,
     pub panel_height: u32,
     pub fov: f32,
@@ -114,6 +115,7 @@ impl Default for RenderConfig {
             backend: "auto".to_owned(),
             definition: 1.5,
             transparent: false,
+            emulate_glitch_column: options.emulate_glitch_column,
             panel_width: 350,
             panel_height: 670,
             fov: 70.0,
@@ -141,6 +143,7 @@ impl RenderConfig {
         RenderOptions {
             definition: self.definition,
             transparent: self.transparent,
+            emulate_glitch_column: self.emulate_glitch_column,
             panel_width: self.panel_width,
             panel_height: self.panel_height,
             fov: self.fov,

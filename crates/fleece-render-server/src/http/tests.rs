@@ -148,14 +148,16 @@ fn boolean_query_fields_accept_legacy_spellings_and_preserve_missing_values() {
         ("N", false),
     ] {
         let uri = format!(
-            "/?name=Test&transparent={value}&showOuterLayer={value}&showName={value}&useCape={value}"
+            "/?name=Test&transparent={value}&emulateGlitchColumn={value}&showOuterLayer={value}&showName={value}&useCape={value}"
         ).parse().unwrap();
         let Query(url) = Query::<UrlQuery>::try_from_uri(&uri).unwrap();
         assert_eq!(url.transparent, Some(expected), "{value}");
+        assert_eq!(url.emulate_glitch_column, Some(expected), "{value}");
         assert_eq!(url.show_outer_layer, Some(expected), "{value}");
         assert_eq!(url.show_name, Some(expected), "{value}");
         let Query(profile) = Query::<ProfileQuery>::try_from_uri(&uri).unwrap();
         assert_eq!(profile.transparent, Some(expected), "{value}");
+        assert_eq!(profile.emulate_glitch_column, Some(expected), "{value}");
         assert_eq!(profile.show_outer_layer, Some(expected), "{value}");
         assert_eq!(profile.show_name, Some(expected), "{value}");
         assert_eq!(profile.use_cape, Some(expected), "{value}");
@@ -164,15 +166,23 @@ fn boolean_query_fields_accept_legacy_spellings_and_preserve_missing_values() {
     let Query(url) = Query::<UrlQuery>::try_from_uri(&uri).unwrap();
     let Query(profile) = Query::<ProfileQuery>::try_from_uri(&uri).unwrap();
     assert!(url.transparent.is_none());
+    assert!(url.emulate_glitch_column.is_none());
     assert!(url.show_outer_layer.is_none());
     assert!(url.show_name.is_none());
     assert!(profile.transparent.is_none());
+    assert!(profile.emulate_glitch_column.is_none());
     assert!(profile.show_outer_layer.is_none());
     assert!(profile.show_name.is_none());
     assert!(profile.use_cape.is_none());
 
     for value in ["", "2", "-1", "maybe", "null", "true%20", "%20yes"] {
-        for field in ["transparent", "showOuterLayer", "showName", "useCape"] {
+        for field in [
+            "transparent",
+            "emulateGlitchColumn",
+            "showOuterLayer",
+            "showName",
+            "useCape",
+        ] {
             let uri = format!("/?name=Test&{field}={value}").parse().unwrap();
             assert!(
                 Query::<ProfileQuery>::try_from_uri(&uri).is_err(),
@@ -186,7 +196,12 @@ fn boolean_query_fields_accept_legacy_spellings_and_preserve_missing_values() {
 fn query_boolean_aliases_do_not_change_v1_json_types() {
     use super::V1Request;
 
-    for field in ["transparent", "showOuterLayer", "showName"] {
+    for field in [
+        "transparent",
+        "emulateGlitchColumn",
+        "showOuterLayer",
+        "showName",
+    ] {
         for value in [json!("yes"), json!("false"), json!(1), json!(0)] {
             let mut request = json!({});
             request[field] = value;

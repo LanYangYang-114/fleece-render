@@ -2,7 +2,7 @@
 name = "fleece-render-core"
 version.workspace = true
 edition.workspace = true
-license = "MIT AND CC-BY-SA-3.0"
+license = "MIT AND BSD-3-Clause AND CC-BY-SA-3.0"
 rust-version.workspace = true
 repository.workspace = true
 homepage.workspace = true

@@ -8,8 +8,8 @@
 - 图片接口返回 `image/png`。
 - JSON 接口返回 UTF-8 JSON；图片内容使用标准 Base64 编码。
 - `3d` 风格的 `definition` 范围是 `0.25..=5.0`。
-- `3d` 默认单视角逻辑尺寸为 `350x670`，默认 `definition=1.5` 时输出为 `525x1005`。
-- `front`、`back` 是单视角；`both` 是左右拼接的正反视图；`all` 在 JSON 接口中返回三张图，在 PNG 接口中返回正反拼图。
+- `3d` 默认单视角逻辑尺寸为 `350×670`。实际宽高分别乘以 `definition` 后四舍五入；画面构图不随 `definition` 改变。`0.8` 时单图为 `280×536`，拼图为 `560×536`；`1.5` 时分别为 `525×1005` 和 `1050×1005`。
+- `front`、`back` 是单视角；`both` 直接拼接两张单图，左前右后，不补白边或缝隙；`all` 在 JSON 接口中返回三张图，在 PNG 接口中返回正反拼图。
 - `transparent=false` 使用白色背景；`transparent=true` 保留 PNG alpha 通道。
 
 ### Bearer token 认证
@@ -60,7 +60,7 @@ Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:57680/api/v1/styles' `
     "panelWidth": 350,
     "panelHeight": 670,
     "fov": 70.0,
-    "supersample": 2,
+    "supersample": 1,
     "concurrency": 4
   }
 }
@@ -91,6 +91,8 @@ Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:57680/api/v1/styles' `
 | `nameTag` | string | 自动 | 覆盖名称标签文本；没有该字段时使用玩家名称。 |
 | `model` | string | `auto-detect` | `auto-detect`、`default/classic` 或 `slim`。 |
 | `backEquipment` | string | `cape` | `cape` 或 `elytra`。 |
+
+3D 披风和鞘翅纹理接受 `2:1`、宽高相等且边长为 64 整数倍，以及 `22:17` 或 `23:11` 的紧凑布局（例如 `22×17`、`46×22`）。紧凑纹理会原样放入透明图集，不做拉伸；归一化图集宽度不得超过 4096。
 
 ### 查询参数中的布尔值
 

@@ -4,7 +4,7 @@ use image::{Rgba, RgbaImage};
 
 use crate::camera::{Camera, Projected};
 use crate::error::{CoreError, Result};
-use crate::geometry::{Scene, TextureId, Triangle};
+use crate::geometry::{Mesh, Scene, TextureId, Triangle};
 use crate::math::{Vec2, Vec3};
 
 #[cfg(feature = "gpu")]
@@ -71,21 +71,34 @@ impl RenderBackend for CpuBackend {
         let mut color = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
         let mut depth = vec![f32::INFINITY; width as usize * height as usize];
 
+        let inv_focal = camera.inverse_focal_lengths();
         for triangle in prepare_triangles(scene, camera, width, height) {
-            draw_triangle(&mut color, &mut depth, scene, &triangle, width);
+            draw_triangle(&mut color, &mut depth, scene, &triangle, inv_focal);
         }
         draw_sprites(&mut color, camera, scene, width, height);
         Ok(color)
     }
 }
 
+// Three.js PerspectiveCamera defaults. Its window depth is affine in 1/z.
+const NEAR: f32 = 0.1;
+const FAR: f32 = 2000.0;
+const DEPTH_A: f32 = FAR / (FAR - NEAR);
+const DEPTH_B: f32 = NEAR * DEPTH_A;
+
+fn window_depth(inv_z: f32) -> f32 {
+    DEPTH_A - DEPTH_B * inv_z
+}
+
 struct ScreenTriangle {
     points: [Projected; 3],
     uvs: [Vec2; 3],
     texture: TextureId,
+    alpha_blend: bool,
     area: f32,
-    shade: f32,
+    view_normal: Vec3,
     inv_z: [f32; 3],
+    depth_bias: f32,
     // Inclusive, clipped pixel bounds: min_x, min_y, max_x, max_y.
     bounds: [u32; 4],
 }
@@ -96,34 +109,73 @@ fn prepare_triangles(
     width: u32,
     height: u32,
 ) -> Vec<ScreenTriangle> {
-    let mut ordered: Vec<_> = scene
-        .triangles
-        .iter()
-        .filter_map(|triangle| {
-            let center =
-                (triangle.positions[0] + triangle.positions[1] + triangle.positions[2]) / 3.0;
-            Some((triangle, center, camera.project(center)?.depth))
-        })
-        .collect();
-    // Stable painter's order for translucent layers, before per-pixel depth tests.
-    ordered.sort_by(|a, b| b.2.total_cmp(&a.2));
-    let light_direction = (camera.position * 0.25 + Vec3::new(-18.0, 28.0, 22.0)).normalized();
-    ordered
-        .into_iter()
-        .filter_map(|(triangle, center, _)| {
-            prepare_triangle(camera, triangle, center, width, height, light_direction)
-        })
-        .collect()
+    struct Draw {
+        triangle: ScreenTriangle,
+        mesh_start: usize,
+        center_depth: f32,
+        polygon_offset: bool,
+        front_facing: bool,
+    }
+    let mut meshes = scene.meshes.iter().peekable();
+    let mut ordered = Vec::with_capacity(scene.triangles.len());
+    for (index, triangle) in scene.triangles.iter().enumerate() {
+        while meshes.peek().is_some_and(|m| m.triangles.end <= index) {
+            meshes.next();
+        }
+        let mesh = meshes
+            .peek()
+            .copied()
+            .filter(|m| m.triangles.contains(&index));
+        let Some((triangle, front_facing)) =
+            prepare_triangle(camera, triangle, mesh, width, height)
+        else {
+            continue;
+        };
+        let center_depth = if let Some(mesh) = mesh {
+            (mesh.center - camera.position).dot(camera.forward())
+        } else {
+            triangle.points.iter().map(|p| p.depth).sum::<f32>() / 3.0
+        };
+        ordered.push(Draw {
+            triangle,
+            mesh_start: mesh.map_or(index, |m| m.triangles.start),
+            center_depth,
+            polygon_offset: mesh.is_some_and(|m| m.polygon_offset),
+            front_facing,
+        });
+    }
+    ordered.sort_by(|a, b| {
+        a.triangle
+            .alpha_blend
+            .cmp(&b.triangle.alpha_blend)
+            .then_with(|| {
+                if a.triangle.alpha_blend {
+                    // Three.js sorts transparent meshes far-to-near, then draws
+                    // the back and front sides of EACH double-sided mesh in turn.
+                    b.center_depth
+                        .total_cmp(&a.center_depth)
+                        .then(a.mesh_start.cmp(&b.mesh_start))
+                        .then(a.front_facing.cmp(&b.front_facing))
+                } else {
+                    // Opaque meshes group by material (regular, then biased),
+                    // then sort front-to-back within each material.
+                    a.polygon_offset
+                        .cmp(&b.polygon_offset)
+                        .then(a.center_depth.total_cmp(&b.center_depth))
+                        .then(a.mesh_start.cmp(&b.mesh_start))
+                }
+            })
+    });
+    ordered.into_iter().map(|d| d.triangle).collect()
 }
 
 fn prepare_triangle(
     camera: &Camera,
     triangle: &Triangle,
-    center: Vec3,
+    mesh: Option<&Mesh>,
     width: u32,
     height: u32,
-    light_direction: Vec3,
-) -> Option<ScreenTriangle> {
+) -> Option<(ScreenTriangle, bool)> {
     let projected = [
         camera.project(triangle.positions[0]),
         camera.project(triangle.positions[1]),
@@ -136,8 +188,12 @@ fn prepare_triangle(
     let mut normal = (triangle.positions[1] - triangle.positions[0])
         .cross(triangle.positions[2] - triangle.positions[0])
         .normalized();
-    let facing = normal.dot(camera.position - center);
-    if facing <= 0.0 {
+    if mesh.is_some_and(|m| m.mirrored) {
+        // WebGL flips front-face winding for negatively scaled meshes.
+        normal = -normal;
+    }
+    let front_facing = normal.dot(camera.position - triangle.positions[0]) > 0.0;
+    if !front_facing {
         if triangle.double_sided {
             normal = -normal;
         } else {
@@ -162,20 +218,38 @@ fn prepare_triangle(
         return None;
     }
 
-    let camera_dir = (camera.position - center).normalized();
-    let camera_term = normal.dot(camera_dir).max(0.0) * 0.18;
-    let key_term = normal.dot(light_direction).max(0.0) * 0.14;
-    let shade = (0.68 + camera_term + key_term).clamp(0.0, 1.0);
+    let points = [p0, p1, p2];
+    let inv_z = points.map(|p| 1.0 / p.depth);
+    let depth_bias = if mesh.is_some_and(|m| m.polygon_offset) {
+        polygon_offset(points, inv_z, area)
+    } else {
+        0.0
+    };
+    Some((
+        ScreenTriangle {
+            points,
+            uvs: triangle.uvs,
+            texture: triangle.texture,
+            alpha_blend: triangle.alpha_blend,
+            area,
+            view_normal: camera.view_normal(normal),
+            inv_z,
+            depth_bias,
+            bounds: [min_x as u32, min_y as u32, max_x as u32, max_y as u32],
+        },
+        front_facing,
+    ))
+}
 
-    Some(ScreenTriangle {
-        points: [p0, p1, p2],
-        uvs: triangle.uvs,
-        texture: triangle.texture,
-        area,
-        shade,
-        inv_z: [1.0 / p0.depth, 1.0 / p1.depth, 1.0 / p2.depth],
-        bounds: [min_x as u32, min_y as u32, max_x as u32, max_y as u32],
-    })
+fn polygon_offset([p0, p1, p2]: [Projected; 3], inv_z: [f32; 3], area: f32) -> f32 {
+    // glPolygonOffset(1, 1): maximum window-depth slope per framebuffer
+    // pixel plus one resolvable unit of the floating-point depth buffer.
+    let d1 = -DEPTH_B * (inv_z[1] - inv_z[0]);
+    let d2 = -DEPTH_B * (inv_z[2] - inv_z[0]);
+    let dx = (d1 * (p2.y - p0.y) - d2 * (p1.y - p0.y)) / -area;
+    let dy = ((p1.x - p0.x) * d2 - (p2.x - p0.x) * d1) / -area;
+    let far_depth = window_depth(inv_z[0].min(inv_z[1]).min(inv_z[2])).clamp(0.0, 1.0);
+    dx.abs().max(dy.abs()) + (far_depth.next_up() - far_depth)
 }
 
 fn draw_triangle(
@@ -183,12 +257,16 @@ fn draw_triangle(
     depth_buffer: &mut [f32],
     scene: &Scene,
     triangle: &ScreenTriangle,
-    width: u32,
+    inv_focal: Vec2,
 ) {
+    let (width, height) = color.dimensions();
     let [p0xy, p1xy, p2xy] = triangle.points.map(|p| Vec2::new(p.x, p.y));
     let [min_x, min_y, max_x, max_y] = triangle.bounds;
     let ScreenTriangle {
-        area, shade, inv_z, ..
+        area,
+        view_normal,
+        inv_z,
+        ..
     } = *triangle;
     let texture = scene.texture(triangle.texture);
 
@@ -216,9 +294,9 @@ fn draw_triangle(
             if interpolated_inv_z <= 0.0 {
                 continue;
             }
-            let z = 1.0 / interpolated_inv_z;
+            let z = window_depth(interpolated_inv_z) + triangle.depth_bias;
             let index = y as usize * width as usize + x as usize;
-            if z > depth_buffer[index] + 1e-4 {
+            if z > depth_buffer[index] {
                 continue;
             }
             let u = (w0 * triangle.uvs[0].x * inv_z[0]
@@ -229,15 +307,31 @@ fn draw_triangle(
                 + w1 * triangle.uvs[1].y * inv_z[1]
                 + w2 * triangle.uvs[2].y * inv_z[2])
                 / interpolated_inv_z;
-            let texel = texture.sample_nearest(u, v);
-            if texel[3] == 0 {
-                continue;
+            let mut texel = texture.sample_nearest(u, v);
+            if triangle.alpha_blend {
+                if texel[3] == 0 {
+                    continue;
+                }
+            } else {
+                // Preserve the source RGB even when alpha is zero.
+                texel[3] = 255;
             }
             depth_buffer[index] = z;
+            let to_camera = Vec3::new(
+                (width as f32 * 0.5 - sample.x) * inv_focal.x,
+                (sample.y - height as f32 * 0.5) * inv_focal.y,
+                1.0,
+            );
+            let cos_angle = (view_normal.dot(to_camera) / to_camera.length()).clamp(0.0, 1.0);
+            let shade = 0.4 + 0.6 * cos_angle;
+            // For a fully rough dielectric and a light at the eye, the
+            // GGX direct specular contribution reduces to this constant.
+            let specular = if cos_angle > 0.0 { 0.006 * 255.0 } else { 0.0 };
+            let lit_channel = |c: u8| (c as f32 * shade + specular).round().min(255.0) as u8;
             let lit = [
-                (texel[0] as f32 * shade).round().clamp(0.0, 255.0) as u8,
-                (texel[1] as f32 * shade).round().clamp(0.0, 255.0) as u8,
-                (texel[2] as f32 * shade).round().clamp(0.0, 255.0) as u8,
+                lit_channel(texel[0]),
+                lit_channel(texel[1]),
+                lit_channel(texel[2]),
                 texel[3],
             ];
             let dst = color.get_pixel_mut(x, y);
@@ -269,10 +363,11 @@ fn draw_sprites(color: &mut RgbaImage, camera: &Camera, scene: &Scene, width: u3
         }
         let left = center.x - screen_width * 0.5;
         let top = center.y - screen_height * 0.5;
-        let x0 = left.floor().max(0.0) as i32;
-        let x1 = (left + screen_width).ceil().min(width as f32) as i32;
-        let y0 = top.floor().max(0.0) as i32;
-        let y1 = (top + screen_height).ceil().min(height as f32) as i32;
+        // Only shade pixels whose sample center lies within the sprite quad.
+        let x0 = (left - 0.5).ceil().max(0.0) as i32;
+        let x1 = (left + screen_width - 0.5).ceil().min(width as f32) as i32;
+        let y0 = (top - 0.5).ceil().max(0.0) as i32;
+        let y1 = (top + screen_height - 0.5).ceil().min(height as f32) as i32;
         for y in y0..y1 {
             let v = ((y as f32 + 0.5 - top) / screen_height).clamp(0.0, 0.999_999);
             for x in x0..x1 {
@@ -313,4 +408,226 @@ fn blend(dst: Rgba<u8>, src: [u8; 4]) -> Rgba<u8> {
         channel(src[2], dst[2]),
         (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::texture::Texture;
+
+    fn assert_skin_layer_alpha(backend: &dyn RenderBackend) {
+        let camera = Camera::new(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, 70.0, 32, 32);
+        let mut scene = Scene::default();
+        let mut solid =
+            |rgba| scene.add_texture(Texture::from_rgba(RgbaImage::from_pixel(1, 1, Rgba(rgba))));
+        let green = solid([0, 255, 0, 255]);
+        let hidden_rgb = solid([255, 0, 255, 0]);
+        let translucent = solid([255, 0, 0, 128]);
+        let triangle = |z, texture, alpha_blend| Triangle {
+            positions: [
+                Vec3::new(-2.0, -2.0, z),
+                Vec3::new(2.0, -2.0, z),
+                Vec3::new(0.0, 2.0, z),
+            ],
+            uvs: [Vec2::new(0.5, 0.5); 3],
+            texture,
+            double_sided: false,
+            alpha_blend,
+        };
+        scene.triangles = vec![
+            triangle(1.0, hidden_rgb, false),
+            triangle(0.0, green, false),
+        ];
+        let render = |scene: &Scene| {
+            backend
+                .render(scene, &camera, 32, 32)
+                .unwrap()
+                .get_pixel(16, 16)
+                .0
+        };
+        let [r, g, b, a] = render(&scene);
+        assert!(
+            r >= 250 && g <= 2 && b >= 250 && a == 255,
+            "{}: {r},{g},{b},{a}",
+            backend.id()
+        );
+
+        scene.triangles[0].alpha_blend = true;
+        let [r, g, b, a] = render(&scene);
+        assert!(r <= 2 && g >= 250 && b <= 2 && a == 255);
+
+        scene.triangles[0].texture = translucent;
+        let [r, g, b, a] = render(&scene);
+        assert!((126..=130).contains(&r) && (125..=129).contains(&g) && b <= 2 && a == 255);
+        scene.triangles[0].alpha_blend = false;
+        let [r, g, b, a] = render(&scene);
+        assert!(r >= 250 && g <= 2 && b <= 2 && a == 255);
+    }
+
+    fn assert_polygon_offset(backend: &dyn RenderBackend) {
+        let camera = Camera::new(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, 70.0, 32, 32);
+        let mut scene = Scene::default();
+        for (i, color) in [[0, 255, 0, 255], [255, 0, 0, 255]].into_iter().enumerate() {
+            let texture =
+                scene.add_texture(Texture::from_rgba(RgbaImage::from_pixel(1, 1, Rgba(color))));
+            let z = i as f32 * 0.005;
+            scene.triangles.push(Triangle {
+                positions: [
+                    Vec3::new(-2.0, -2.0, z + 0.4),
+                    Vec3::new(2.0, -2.0, z - 0.4),
+                    Vec3::new(0.0, 2.0, z),
+                ],
+                uvs: [Vec2::new(0.5, 0.5); 3],
+                texture,
+                double_sided: false,
+                alpha_blend: false,
+            });
+            scene.meshes.push(Mesh {
+                triangles: i..i + 1,
+                center: Vec3::new(0.0, 0.0, z),
+                polygon_offset: false,
+                mirrored: false,
+            });
+        }
+        let render = |scene: &Scene| {
+            backend
+                .render(scene, &camera, 32, 32)
+                .unwrap()
+                .get_pixel(16, 16)
+                .0
+        };
+        let [r, g, _, a] = render(&scene);
+        assert!(r > 240 && g <= 2 && a == 255);
+        scene.meshes[1].polygon_offset = true;
+        let [r, g, _, a] = render(&scene);
+        assert!(r <= 2 && g > 240 && a == 255);
+    }
+
+    fn assert_reference_hip_seam(backend: &dyn RenderBackend) {
+        use crate::model::build_scene;
+        use crate::types::{ModelOverride, RenderOptions, SkinAssets, View};
+
+        let mut skin = RgbaImage::from_pixel(64, 64, Rgba([40, 40, 220, 255]));
+        for y in 20..32 {
+            for x in 32..40 {
+                skin.put_pixel(x, y, Rgba([0, 255, 0, 255])); // torso back
+            }
+            for x in 12..16 {
+                skin.put_pixel(x, y, Rgba([255, 0, 0, 255])); // right leg back
+            }
+        }
+        let assets = SkinAssets {
+            skin: Texture::from_rgba(skin),
+            back: None,
+            display_name: None,
+        };
+        let options = RenderOptions {
+            model: ModelOverride::Classic,
+            show_outer_layer: false,
+            ..Default::default()
+        };
+        let (mut scene, _) = build_scene(&assets, &options, View::Back).unwrap();
+        let camera = Camera::new(Vec3::new(-14.6, 13.9, -29.1), Vec3::ZERO, 70.0, 280, 536);
+        // Measured against the original viewer at DPR 0.8 with the same pose.
+        let render = |scene: &Scene| {
+            backend
+                .render(scene, &camera, 280, 536)
+                .unwrap()
+                .get_pixel(149, 315)
+                .0
+        };
+        let [r, g, _, a] = render(&scene);
+        assert!(
+            r <= 2 && g > 160 && a == 255,
+            "{}: expected torso, got {r},{g},{a}",
+            backend.id()
+        );
+        for mesh in &mut scene.meshes {
+            mesh.polygon_offset = false;
+        }
+        let [r, g, _, a] = render(&scene);
+        assert!(
+            r > 160 && g <= 2 && a == 255,
+            "{}: expected right leg, got {r},{g},{a}",
+            backend.id()
+        );
+    }
+
+    #[test]
+    fn cpu_polygon_offset_can_change_which_surface_is_visible() {
+        assert_polygon_offset(&CpuBackend);
+        assert_reference_hip_seam(&CpuBackend);
+    }
+
+    #[test]
+    fn transparent_meshes_draw_farthest_first_and_back_side_before_front() {
+        let mut scene = Scene::default();
+        let triangle = |z, mesh, reverse| {
+            let mut positions = [
+                Vec3::new(-1.0, -1.0, z),
+                Vec3::new(1.0, -1.0, z),
+                Vec3::new(0.0, 1.0, z),
+            ];
+            if reverse {
+                positions.swap(1, 2);
+            }
+            Triangle {
+                positions,
+                uvs: [Vec2::new(0.5, 0.5); 3],
+                texture: TextureId(mesh),
+                double_sided: true,
+                alpha_blend: true,
+            }
+        };
+        scene.triangles = vec![
+            triangle(3.0, 0, false),
+            triangle(0.0, 0, true),
+            triangle(2.0, 1, true),
+            triangle(-1.0, 1, false),
+        ];
+        scene.meshes = vec![
+            Mesh {
+                triangles: 0..2,
+                center: Vec3::new(0.0, 0.0, 1.5),
+                polygon_offset: false,
+                mirrored: false,
+            },
+            Mesh {
+                triangles: 2..4,
+                center: Vec3::new(0.0, 0.0, 0.5),
+                polygon_offset: false,
+                mirrored: true,
+            },
+        ];
+        let camera = Camera::new(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, 70.0, 32, 32);
+        let ordered: Vec<_> = prepare_triangles(&scene, &camera, 32, 32)
+            .into_iter()
+            .map(|t| (t.texture.0, t.points[0].depth))
+            .collect();
+        assert_eq!(ordered, [(1, 6.0), (1, 3.0), (0, 5.0), (0, 2.0)]);
+    }
+
+    #[test]
+    fn cpu_applies_alpha_according_to_skin_layer_material() {
+        assert_skin_layer_alpha(&CpuBackend);
+    }
+
+    #[cfg(feature = "gpu")]
+    #[test]
+    fn gpu_applies_alpha_and_depth_bias_according_to_mesh_material() {
+        match gpu::GpuBackend::new() {
+            Ok(backend) => {
+                assert_skin_layer_alpha(&backend);
+                assert_polygon_offset(&backend);
+                assert_reference_hip_seam(&backend);
+            }
+            Err(CoreError::BackendUnavailable(message))
+                if message.contains("no Vulkan hardware adapter found")
+                    && std::env::var_os("FLEECE_RENDER_REQUIRE_GPU").is_none() =>
+            {
+                eprintln!("Skipping GPU render test: {message}");
+            }
+            Err(error) => panic!("GPU initialization failed: {error}"),
+        }
+    }
 }

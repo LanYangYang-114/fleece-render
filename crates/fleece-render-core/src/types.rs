@@ -171,12 +171,12 @@ impl Default for RenderOptions {
             panel_height: 670,
             fov: 70.0,
             zoom: 1.0,
-            target_y: 4.0,
-            name_tag_height: 4.0,
-            name_tag_y: 22.0,
-            name_tag_max_width_ratio: 0.80,
+            target_y: 0.0,
+            name_tag_height: 2.0,
+            name_tag_y: 19.0,
+            name_tag_max_width_ratio: f32::INFINITY,
             shadow: true,
-            supersample: 2,
+            supersample: 1,
         }
     }
 }

@@ -68,6 +68,67 @@ fn renders_front_back_and_both_with_expected_dimensions_and_content() {
 }
 
 #[test]
+fn fractional_definition_preserves_reference_framing_and_has_no_splice_column() {
+    let engine = engine();
+    let skin = assets(None, false);
+    for (definition, dimensions) in [(0.8, (280, 536)), (0.85, (298, 570))] {
+        let options = RenderOptions {
+            parts: Parts::All,
+            definition,
+            transparent: true,
+            show_name: false,
+            ..RenderOptions::default()
+        };
+        let result = engine.render(&skin, &options).unwrap();
+        let decode = |png: &fleece_render_core::RenderedImage| {
+            image::load_from_memory(&png.bytes).unwrap().to_rgba8()
+        };
+        let front = decode(result.front.as_ref().unwrap());
+        let back = decode(result.back.as_ref().unwrap());
+        let both = decode(result.both.as_ref().unwrap());
+        let (width, height) = dimensions;
+        assert_eq!(front.dimensions(), dimensions);
+        assert_eq!(back.dimensions(), dimensions);
+        assert_eq!(both.dimensions(), (2 * width, height));
+        assert_eq!(
+            image::imageops::crop_imm(&both, 0, 0, width, height).to_image(),
+            front
+        );
+        assert_eq!(
+            image::imageops::crop_imm(&both, width, 0, width, height).to_image(),
+            back
+        );
+
+        // The fixed texture was measured in SkinRenderMC at DPR 0.8, with
+        // no cape or label. Allow one pixel of edge coverage difference.
+        if definition == 0.8 {
+            let bounds = |panel: &RgbaImage| {
+                let mut bounds = [panel.width(), panel.height(), 0, 0];
+                for (x, y, pixel) in panel.enumerate_pixels() {
+                    if pixel[3] >= 128 {
+                        bounds[0] = bounds[0].min(x);
+                        bounds[1] = bounds[1].min(y);
+                        bounds[2] = bounds[2].max(x + 1);
+                        bounds[3] = bounds[3].max(y + 1);
+                    }
+                }
+                bounds
+            };
+            for (panel, reference) in [(&front, [37, 51, 243, 445]), (&back, [35, 61, 247, 449])] {
+                let actual = bounds(panel);
+                assert!(
+                    actual
+                        .into_iter()
+                        .zip(reference)
+                        .all(|(a, b)| a.abs_diff(b) <= 1),
+                    "model bounds {actual:?} differ from reference {reference:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn transparent_background_alpha_and_name_tag_are_effective() {
     let engine = engine();
     let transparent = engine

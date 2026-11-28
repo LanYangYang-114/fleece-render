@@ -5,6 +5,8 @@ use image::{ImageFormat, ImageReader, Limits, Rgba, RgbaImage};
 use crate::error::{CoreError, Result};
 use crate::model::ModelKind;
 
+const MAX_TEXTURE_SIDE: u32 = 4096;
+
 /// An RGBA texture with a small Minecraft-specific validation layer.
 #[derive(Clone)]
 pub struct Texture {
@@ -19,8 +21,8 @@ impl Texture {
         let decode = || -> image::ImageResult<_> {
             let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
             let mut limits = Limits::default();
-            limits.max_image_width = Some(4096);
-            limits.max_image_height = Some(4096);
+            limits.max_image_width = Some(MAX_TEXTURE_SIDE);
+            limits.max_image_height = Some(MAX_TEXTURE_SIDE);
             limits.max_alloc = Some(128 * 1024 * 1024);
             reader.limits(limits);
             reader.decode()
@@ -59,10 +61,11 @@ impl Texture {
     /// Normalize modern/HD/legacy skin textures to the same 1.8+ layout.
     pub fn prepare_skin(mut self) -> Result<Self> {
         self.validate_skin_layout()?;
+        // Inspect the source before expansion introduces unused transparent texels.
+        fix_opaque_skin(&mut self.image);
         if self.width() != self.height() {
             self.image = upgrade_legacy_skin(&self.image)?;
         }
-        fix_opaque_skin(&mut self.image);
         Ok(self)
     }
 
@@ -88,13 +91,30 @@ impl Texture {
         if w == 0 || h == 0 {
             return Err(CoreError::Texture(format!("{role} has no pixels")));
         }
-        // Cape and elytra textures are commonly 64x32, 22x17 or HD multiples.
-        if w != 2 * h && !(w == h && w.is_multiple_of(64)) && !(w == 22 && h == 17) {
+        if u64::from(w) == 2 * u64::from(h) || (w == h && w.is_multiple_of(64)) {
+            // Keep fleece-render's existing square HD extension.
+            return Ok(self.clone());
+        }
+        let (w64, h64) = (u64::from(w), u64::from(h));
+        let compact_width = if w64 * 17 == h64 * 22 {
+            22
+        } else if w64 * 11 == h64 * 23 {
+            46
+        } else {
             return Err(CoreError::Texture(format!(
-                "bad {role} size: {w}x{h}; expected 2:1, square HD, or 22x17"
+                "bad {role} size: {w}x{h}; expected 2:1, square HD, 22:17, or 23:11"
+            )));
+        };
+        // skinview-utils draws compact sources unscaled at the atlas origin.
+        let atlas_width = 64 * w64 / compact_width;
+        if atlas_width > u64::from(MAX_TEXTURE_SIDE) {
+            return Err(CoreError::Texture(format!(
+                "normalized {role} atlas width {atlas_width} exceeds {MAX_TEXTURE_SIDE}"
             )));
         }
-        Ok(self.clone())
+        let mut atlas = RgbaImage::new(atlas_width as u32, (atlas_width / 2) as u32);
+        image::imageops::replace(&mut atlas, &self.image, 0, 0);
+        Ok(Self::from_rgba(atlas))
     }
 
     pub fn infer_model(&self) -> ModelKind {
@@ -248,8 +268,13 @@ fn fix_opaque_skin(image: &mut RgbaImage) {
         (56.0, 52.0, 4.0, 12.0),
         (60.0, 52.0, 4.0, 12.0),
     ];
-    for region in regions.iter().chain(overlay_regions.iter()) {
-        clear_region(image, region.0, region.1, region.2, region.3, scale);
+    for (x, y, w, h) in regions {
+        clear_region(image, x, y, w, h, scale);
+    }
+    if width == height {
+        for (x, y, w, h) in overlay_regions {
+            clear_region(image, x, y, w, h, scale);
+        }
     }
 }
 
@@ -314,6 +339,47 @@ fn area_is_uniform(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_hat_heuristic_only_inspects_the_original_atlas() {
+        for scale in [1, 2] {
+            let mut source = RgbaImage::from_pixel(64 * scale, 32 * scale, Rgba([31, 72, 12, 255]));
+            let hat = (40 * scale, 8 * scale);
+            source.put_pixel(hat.0, hat.1, Rgba([233, 22, 31, 255]));
+            let opaque = Texture::from_rgba(source.clone()).prepare_skin().unwrap();
+            assert_eq!(*opaque.pixels().get_pixel(hat.0, hat.1), Rgba([0; 4]));
+            assert_eq!(
+                *opaque.pixels().get_pixel(20 * scale, 52 * scale),
+                Rgba([31, 72, 12, 255])
+            );
+
+            source.put_pixel(0, 0, Rgba([0; 4]));
+            let transparent = Texture::from_rgba(source).prepare_skin().unwrap();
+            assert_eq!(
+                *transparent.pixels().get_pixel(hat.0, hat.1),
+                Rgba([233, 22, 31, 255])
+            );
+        }
+    }
+
+    #[test]
+    fn compact_back_textures_are_padded_without_rescaling() {
+        for (w, h, atlas_w) in [(22, 17, 64), (44, 34, 128), (46, 22, 64), (92, 44, 128)] {
+            let source = RgbaImage::from_fn(w, h, |x, y| Rgba([x as u8, y as u8, 25, 127]));
+            let texture = Texture::from_rgba(source.clone())
+                .prepare_back("back")
+                .unwrap();
+            assert_eq!((texture.width(), texture.height()), (atlas_w, atlas_w / 2));
+            for (x, y, texel) in texture.pixels().enumerate_pixels() {
+                let expected = if x < w && y < h {
+                    *source.get_pixel(x, y)
+                } else {
+                    Rgba([0; 4])
+                };
+                assert_eq!(*texel, expected);
+            }
+        }
+    }
 
     #[test]
     fn texture_decoder_rejects_oversized_dimensions() {

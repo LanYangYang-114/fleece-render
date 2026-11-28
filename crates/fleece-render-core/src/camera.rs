@@ -1,4 +1,4 @@
-use crate::math::Vec3;
+use crate::math::{Vec2, Vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Projected {
@@ -49,6 +49,21 @@ impl Camera {
 
     pub fn focal_y(&self) -> f32 {
         self.height as f32 * 0.5 / self.tan_half_fov
+    }
+
+    pub(crate) fn inverse_focal_lengths(&self) -> Vec2 {
+        Vec2::new(
+            2.0 * self.tan_half_fov * self.aspect / self.width as f32,
+            2.0 * self.tan_half_fov / self.height as f32,
+        )
+    }
+
+    pub(crate) fn view_normal(&self, normal: Vec3) -> Vec3 {
+        Vec3::new(
+            normal.dot(self.right),
+            normal.dot(self.true_up),
+            -normal.dot(self.forward),
+        )
     }
 
     pub fn project(&self, point: Vec3) -> Option<Projected> {

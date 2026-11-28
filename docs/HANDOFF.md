@@ -24,6 +24,8 @@ cargo test --locked --workspace --features gpu
 
 没有 Vulkan 硬件时会跳过 GPU 实机用例；设置 `FLEECE_RENDER_REQUIRE_GPU=1` 可要求测试实际执行。初始化错误（除未找到硬件外）仍会使 GPU 测试失败。
 
+3D 后端共享网格绘制顺序和窗口深度偏移的准备阶段。修改网格分组、透明面顺序或深度测试时，同时运行 CPU 和 Vulkan 用例；`Scene` 中不属于任何网格范围的自定义三角形仍可独立绘制。
+
 ## 版本维护
 
 项目版本在根目录 [`Cargo.toml`](../Cargo.toml) 的 `[workspace.package].version` 中定义。两个 crate 继承该值；同时应在服务 crate 的 `fleece-render-core` 依赖声明中同步版本，以便脱离 workspace 打包。CLI 的 `--version`、HTTP 服务信息和默认 `User-Agent` 都使用构建时的包版本。手动配置 `[network].user_agent` 时会覆盖默认值。
@@ -54,6 +56,8 @@ GitHub Release 创建成功后，crates.io 和镜像各自发布。镜像复用�
 查询参数回归测试覆盖 `true/false`、`1/0`、`yes/no`、`on/off`、`t/f`、`y/n` 的大小写写法、参数省略和无效值，比较等价写法在 URL/raw 输入下的 PNG 字节，并通过缓存档案验证玩家接口。错误响应测试覆盖查询、JSON、路径、两层请求体限制、未知路由和错误 HTTP 方法，确认 `400/401/404/405/413/415/422` 等状态码不被统一改写，同时保持固定 JSON 结构、业务错误详情和相关响应头。
 
 认证由 HTTP 服务层统一处理，位于 CORS 和请求体大小限制之前，不改变渲染核心。测试覆盖默认关闭、正确及错误凭据、`/health` 豁免、未知路径、`OPTIONS` 预检和认证前后 PNG 字节一致性。
+
+与 SkinRenderMC 做渲染对照时，使用相同纹理和共同支持的参数（例如 `definition=0.8&transparent=true`）。先比较单图尺寸和 PNG 字节；对 `both`，仅在对照副本中裁掉原图的最左一列白边，再比较解码后的 RGBA。尺寸和取景接近不代表像素匹配，两者的光栅化取整、抗锯齿、阴影、文字栅格化和 PNG 编码仍可能不同。部署时如复用旧版 TOML，需同步默认取景配置 `target_y = 0.0`、`name_tag_height = 2.0`、`name_tag_y = 19.0`、`name_tag_max_width_ratio = inf` 和 `supersample = 1`；有意自定义的值仍可保留。
 
 查看透明 PNG 时应检查 alpha 通道，而不是依据查看器的底色判断。需要生成本地测试图片时，可使用 [API 文档中的原始图片示例](API.md#5-raw-图片输入)。
 

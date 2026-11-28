@@ -59,7 +59,7 @@ HTTP request
   -> 按风格准备纹理（3d 规范化，avatar 保留原图）
   -> RenderEngine
        -> 3d: build_scene(front/back) + CPU 或 GPU 光栅化
-              + 最近邻 UV、超采样和阴影
+              + 最近邻 UV、边缘抗锯齿和阴影
        -> avatar: 直接从展开图采样基础脸部，可选合成帽子层
        -> 统一 PNG 编码
   -> PNG 或 JSON/Base64 response
@@ -103,7 +103,7 @@ pub trait RenderBackend: Send + Sync {
 }
 ```
 
-`gpu` feature 使用 `wgpu` 的原生 Vulkan 后端，不创建窗口或 surface。CPU 和 GPU 共用投影、背面剔除、排序与光照准备；GPU 将有序三角形按屏幕分块，每个计算线程负责一个像素的深度测试、最近邻采样和透明混合。一个渲染引擎复用 Vulkan 设备、队列与计算管线，并串行提交和读回。名牌、超采样降采样、阴影、背景和 PNG 编码仍使用共同的 CPU 路径。
+`gpu` feature 使用 `wgpu` 的原生 Vulkan 后端，不创建窗口或 surface。CPU 和 GPU 共用投影、背面剔除、排序与光照准备；GPU 将有序三角形按屏幕分块，每个计算线程负责一个像素的深度测试、最近邻采样和透明混合。一个渲染引擎复用 Vulkan 设备、队列与计算管线，并串行提交和读回。名牌、可选超采样降采样、边缘抗锯齿、阴影、背景和 PNG 编码仍使用共同的 CPU 路径。
 
 `auto` 在初始化失败时选用 CPU，在请求期间遇到 GPU 后端错误时整次重试，避免拼图混用两个后端。显式 `gpu` 不回退。
 

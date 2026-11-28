@@ -2,6 +2,7 @@ use fontdue::Font;
 use image::{Rgba, RgbaImage};
 
 use crate::error::{CoreError, Result};
+use crate::render::blend_pixel;
 use crate::texture::Texture;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/minecraft.ttf");
@@ -66,19 +67,8 @@ pub fn render_name_tag(text: &str) -> Result<Texture> {
                 if x < 0 || y < 0 || x >= width as i32 || y >= height as i32 {
                     continue;
                 }
-                let alpha = coverage as u16;
-                let inverse = 255u16 - alpha;
                 let dst = canvas.get_pixel_mut(x as u32, y as u32);
-                let out_alpha = alpha + (dst[3] as u16 * inverse) / 255;
-                let blend = |src: u8, dst: u8| -> u8 {
-                    ((src as u16 * alpha + dst as u16 * inverse) / 255) as u8
-                };
-                *dst = Rgba([
-                    blend(255, dst[0]),
-                    blend(255, dst[1]),
-                    blend(255, dst[2]),
-                    out_alpha.min(255) as u8,
-                ]);
+                *dst = blend_pixel(*dst, [255, 255, 255, coverage]);
             }
         }
     }

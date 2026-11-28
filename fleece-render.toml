@@ -72,27 +72,27 @@ zoom = 1.0
 
 # Vertical camera target position.
 # 相机垂直瞄准位置。
-target_y = 4.0
+target_y = 0.0
 
 # Name-tag height.
 # 名牌高度。
-name_tag_height = 4.0
+name_tag_height = 2.0
 
 # Vertical name-tag position.
 # 名牌垂直位置。
-name_tag_y = 22.0
+name_tag_y = 19.0
 
-# Maximum name-tag width as a fraction of the panel.
-# 名牌最大宽度占面板宽度的比例。
-name_tag_max_width_ratio = 0.80
+# Maximum name-tag width as a fraction of the panel; inf disables resizing.
+# 名牌最大宽度占面板宽度的比例；inf 表示不缩小名牌。
+name_tag_max_width_ratio = inf
 
-# Render a soft ground shadow.
-# 是否绘制柔和地面阴影。
+# Render a soft drop shadow.
+# 是否绘制柔和投影。
 shadow = true
 
-# Supersampling factor used by the CPU rasterizer.
-# CPU 光栅化器使用的超采样倍数。
-supersample = 2
+# Optional rasterization supersampling factor.
+# 可选的光栅化超采样倍数。
+supersample = 1
 
 # Per-render timeout in seconds.
 # 单次渲染超时时间（秒）。

@@ -3,6 +3,7 @@
 //! Renders on the CPU by default, with optional headless Vulkan compute
 //! via the `gpu` feature. No browser or window system is required.
 
+mod antialias;
 mod avatar;
 mod backend;
 mod camera;
@@ -18,7 +19,7 @@ mod types;
 pub use avatar::AvatarStyle;
 pub use backend::{BackendKind, CpuBackend, RenderBackend, available_backends};
 pub use error::{CoreError, Result};
-pub use geometry::{Scene, Sprite, TextureId, Triangle};
+pub use geometry::{Mesh, Scene, Sprite, TextureId, Triangle};
 pub use math::{Mat4, Vec2, Vec3};
 pub use model::{ModelKind, SkinModel};
 pub use render::{RenderEngine, RenderStyle, StyleRegistry, ThreeDStyle};

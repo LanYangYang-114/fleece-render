@@ -115,6 +115,31 @@ async fn raw_png_endpoint_renders_png_with_metadata_headers() {
 }
 
 #[tokio::test]
+async fn image_resolution_at_definition_point_eight_matches_the_logical_canvas() {
+    let app = app();
+    for (view, size, dimensions) in [
+        ("front", "280x536", (280, 536)),
+        ("back", "280x536", (280, 536)),
+        ("both", "560x536", (560, 536)),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/raw/image/{view}?definition=0.8&transparent=true"))
+                    .header("content-type", "image/png")
+                    .body(Body::from(SKIN))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["x-fleece-render-size"], size);
+        let image = image::load_from_memory(&body_bytes(response).await).unwrap();
+        assert_eq!((image.width(), image.height()), dimensions);
+    }
+}
+
+#[tokio::test]
 async fn v1_json_endpoint_accepts_inline_base64_texture() {
     let encoded = base64::engine::general_purpose::STANDARD.encode(SKIN);
     let request = json!({

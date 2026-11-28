@@ -1,10 +1,11 @@
 // One invocation per pixel avoids races between overlapping triangles. The
-// formulas mirror the CPU backend, including its depth tolerance, nearest
+// formulas mirror the CPU backend, including window depth, nearest
 // texel addressing and per-fragment RGBA8 quantization.
 struct Triangle {
     vertices: array<vec4<f32>, 3>,
     v_area: vec4<f32>,
-    texture_shade: vec4<u32>,
+    texture: vec4<u32>,
+    view_normal: vec4<f32>,
     bounds: vec4<u32>,
 }
 
@@ -13,6 +14,8 @@ struct Params {
     height: u32,
     tiles_x: u32,
     tile_size: u32,
+    inv_focal: vec2<f32>,
+    depth_mapping: vec2<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -46,6 +49,10 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let sample_pos = vec2<f32>(id.xy) + 0.5;
+    let to_camera = normalize(vec3<f32>(
+        (0.5 * f32(params.width) - sample_pos.x) * params.inv_focal.x,
+        (sample_pos.y - 0.5 * f32(params.height)) * params.inv_focal.y,
+        1.0));
     let tile = id.xy / params.tile_size;
     let bin = (tile.y * params.tiles_x + tile.x) * 2u;
     var depth = 3.402823e38;
@@ -73,20 +80,25 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
         if inv_z <= 0.0 {
             continue;
         }
-        let z = 1.0 / inv_z;
-        if z > depth + 0.0001 {
+        let z = (params.depth_mapping.x - params.depth_mapping.y * inv_z) + t.view_normal.w;
+        if z > depth {
             continue;
         }
         let u = (w.x * p0.w * p0.z + w.y * p1.w * p1.z + w.z * p2.w * p2.z) / inv_z;
         let v = (w.x * t.v_area.x * p0.z + w.y * t.v_area.y * p1.z + w.z * t.v_area.z * p2.z) / inv_z;
-        let size = t.texture_shade.yz;
+        let size = t.texture.yz;
         let xy = min(vec2<u32>(clamp(vec2<f32>(u, v), vec2<f32>(0.0), vec2<f32>(0.999999)) * vec2<f32>(size)), size - 1u);
-        let texel = rgba(texels[t.texture_shade.x + xy.y * size.x + xy.x]);
-        if texel.a == 0.0 {
+        var texel = rgba(texels[t.texture.x + xy.y * size.x + xy.x]);
+        if t.texture.w == 0u {
+            texel.a = 255.0;
+        } else if texel.a == 0.0 {
             continue;
         }
         depth = z;
-        let lit = floor(texel.rgb * bitcast<f32>(t.texture_shade.w) + 0.5);
+        let cos_angle = clamp(dot(t.view_normal.xyz, to_camera), 0.0, 1.0);
+        let shade = 0.4 + 0.6 * cos_angle;
+        let specular = select(0.0, 0.006 * 255.0, cos_angle > 0.0);
+        let lit = min(floor(texel.rgb * shade + specular + 0.5), vec3<f32>(255.0));
         color = blend(color, vec4<f32>(lit, texel.a));
     }
     let c = vec4<u32>(color);

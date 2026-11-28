@@ -11,7 +11,7 @@ use image::RgbaImage;
 use wgpu::util::DeviceExt;
 
 use super::{Camera, CoreError, RenderBackend, Result, Scene, ScreenTriangle};
-use super::{draw_sprites, prepare_triangles};
+use super::{DEPTH_A, DEPTH_B, draw_sprites, prepare_triangles};
 
 const TILE_SIZE: u32 = 32;
 const WORKGROUP_SIZE: u32 = 8;
@@ -33,7 +33,10 @@ struct GpuTriangle {
     // The fourth component stores U; V is stored alongside the triangle area.
     vertices: [[f32; 4]; 3],
     v_area: [f32; 4],
-    texture_shade: [u32; 4],
+    // Texel offset, width, height, and alpha-blend flag.
+    texture: [u32; 4],
+    // Last component holds the mesh's precomputed window-depth bias.
+    view_normal: [f32; 4],
     bounds: [u32; 4],
 }
 
@@ -168,7 +171,17 @@ impl RenderBackend for GpuBackend {
             let (triangles, texels) = pack_scene(scene, &triangles, max_bytes)?;
             let device = &self.device;
             let (readback, submission) = scoped(device, || {
-                let params = [width, height, tiles_x, TILE_SIZE];
+                let inv_focal = camera.inverse_focal_lengths();
+                let params = [
+                    width,
+                    height,
+                    tiles_x,
+                    TILE_SIZE,
+                    inv_focal.x.to_bits(),
+                    inv_focal.y.to_bits(),
+                    DEPTH_A.to_bits(),
+                    DEPTH_B.to_bits(),
+                ];
                 let upload = |label, bytes, usage| {
                     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some(label),
@@ -355,7 +368,13 @@ fn pack_scene(
                     triangle.uvs[2].y,
                     triangle.area,
                 ],
-                texture_shade: [offset, width, height, triangle.shade.to_bits()],
+                texture: [offset, width, height, u32::from(triangle.alpha_blend)],
+                view_normal: [
+                    triangle.view_normal.x,
+                    triangle.view_normal.y,
+                    triangle.view_normal.z,
+                    triangle.depth_bias,
+                ],
                 bounds: triangle.bounds,
             })
         })

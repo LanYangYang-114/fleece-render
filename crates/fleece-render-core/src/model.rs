@@ -49,8 +49,8 @@ impl SkinModel {
             },
             left_arm_rotation: Vec3::new(left_arm_x, 0.0, phase.cos() * 0.03 + basic_z),
             right_arm_rotation: Vec3::new(right_arm_x, 0.0, (phase + PI).cos() * 0.03 - basic_z),
-            left_leg_rotation: Vec3::new((phase + PI).sin() * 0.5, 0.0, 0.0),
-            right_leg_rotation: Vec3::new(phase.sin() * 0.5, 0.0, 0.0),
+            left_leg_rotation: Vec3::new(phase.sin() * 0.5, 0.0, 0.0),
+            right_leg_rotation: Vec3::new((phase + PI).sin() * 0.5, 0.0, 0.0),
             cape_rotation_x: (phase / 1.5).sin() * 0.06 + PI * 0.06,
         }
     }
@@ -76,10 +76,11 @@ pub fn build_scene(
     }
 
     let root = Mat4::translation(Vec3::new(0.0, 8.0, 0.0));
-    let inner_style = |uvs, double_sided, alpha_blend| BoxStyle {
+    let style = |uvs, alpha_blend, polygon_offset| BoxStyle {
         uvs,
-        double_sided,
+        double_sided: alpha_blend,
         alpha_blend,
+        polygon_offset,
     };
 
     // Head and hat layer.
@@ -90,7 +91,7 @@ pub fn build_scene(
         skin_texture,
         head_inner,
         Vec3::new(8.0, 8.0, 8.0),
-        &inner_style(skin_uvs(0.0, 0.0, 8.0, 8.0, 8.0), false, false),
+        &style(skin_uvs(0.0, 0.0, 8.0, 8.0, 8.0), false, false),
     );
     if options.show_outer_layer {
         push_box(
@@ -98,7 +99,7 @@ pub fn build_scene(
             skin_texture,
             head_inner,
             Vec3::new(9.0, 9.0, 9.0),
-            &inner_style(skin_uvs(32.0, 0.0, 8.0, 8.0, 8.0), true, true),
+            &style(skin_uvs(32.0, 0.0, 8.0, 8.0, 8.0), true, false),
         );
     }
 
@@ -109,7 +110,7 @@ pub fn build_scene(
         skin_texture,
         body_group,
         Vec3::new(8.0, 12.0, 4.0),
-        &inner_style(skin_uvs(16.0, 16.0, 8.0, 12.0, 4.0), false, false),
+        &style(skin_uvs(16.0, 16.0, 8.0, 12.0, 4.0), false, false),
     );
     if options.show_outer_layer {
         push_box(
@@ -117,7 +118,7 @@ pub fn build_scene(
             skin_texture,
             body_group,
             Vec3::new(8.5, 12.5, 4.5),
-            &inner_style(skin_uvs(16.0, 32.0, 8.0, 12.0, 4.0), true, true),
+            &style(skin_uvs(16.0, 32.0, 8.0, 12.0, 4.0), true, false),
         );
     }
 
@@ -126,6 +127,7 @@ pub fn build_scene(
     let outer_arm_width = if slim { 3.5 } else { 4.5 };
     let arm_x = if slim { 0.5 } else { 1.0 };
 
+    // Skinview3d biases both materials of each arm and leg, not the torso or head.
     // Right arm (player's right, negative X).
     let right_arm_group = root
         * Mat4::translation(Vec3::new(-5.0, -2.0, 0.0))
@@ -136,7 +138,7 @@ pub fn build_scene(
         skin_texture,
         right_arm_pivot,
         Vec3::new(arm_width, 12.0, 4.0),
-        &inner_style(skin_uvs(40.0, 16.0, arm_width, 12.0, 4.0), false, false),
+        &style(skin_uvs(40.0, 16.0, arm_width, 12.0, 4.0), false, true),
     );
     if options.show_outer_layer {
         push_box(
@@ -144,7 +146,7 @@ pub fn build_scene(
             skin_texture,
             right_arm_pivot,
             Vec3::new(outer_arm_width, 12.5, 4.5),
-            &inner_style(skin_uvs(40.0, 32.0, arm_width, 12.0, 4.0), true, true),
+            &style(skin_uvs(40.0, 32.0, arm_width, 12.0, 4.0), true, true),
         );
     }
 
@@ -158,7 +160,7 @@ pub fn build_scene(
         skin_texture,
         left_arm_pivot,
         Vec3::new(arm_width, 12.0, 4.0),
-        &inner_style(skin_uvs(32.0, 48.0, arm_width, 12.0, 4.0), false, false),
+        &style(skin_uvs(32.0, 48.0, arm_width, 12.0, 4.0), false, true),
     );
     if options.show_outer_layer {
         push_box(
@@ -166,7 +168,7 @@ pub fn build_scene(
             skin_texture,
             left_arm_pivot,
             Vec3::new(outer_arm_width, 12.5, 4.5),
-            &inner_style(skin_uvs(48.0, 48.0, arm_width, 12.0, 4.0), true, true),
+            &style(skin_uvs(48.0, 48.0, arm_width, 12.0, 4.0), true, true),
         );
     }
 
@@ -180,7 +182,7 @@ pub fn build_scene(
         skin_texture,
         right_leg_pivot,
         Vec3::new(4.0, 12.0, 4.0),
-        &inner_style(skin_uvs(0.0, 16.0, 4.0, 12.0, 4.0), false, false),
+        &style(skin_uvs(0.0, 16.0, 4.0, 12.0, 4.0), false, true),
     );
     if options.show_outer_layer {
         push_box(
@@ -188,7 +190,7 @@ pub fn build_scene(
             skin_texture,
             right_leg_pivot,
             Vec3::new(4.5, 12.5, 4.5),
-            &inner_style(skin_uvs(0.0, 32.0, 4.0, 12.0, 4.0), true, true),
+            &style(skin_uvs(0.0, 32.0, 4.0, 12.0, 4.0), true, true),
         );
     }
 
@@ -202,7 +204,7 @@ pub fn build_scene(
         skin_texture,
         left_leg_pivot,
         Vec3::new(4.0, 12.0, 4.0),
-        &inner_style(skin_uvs(16.0, 48.0, 4.0, 12.0, 4.0), false, false),
+        &style(skin_uvs(16.0, 48.0, 4.0, 12.0, 4.0), false, true),
     );
     if options.show_outer_layer {
         push_box(
@@ -210,7 +212,7 @@ pub fn build_scene(
             skin_texture,
             left_leg_pivot,
             Vec3::new(4.5, 12.5, 4.5),
-            &inner_style(skin_uvs(0.0, 48.0, 4.0, 12.0, 4.0), true, true),
+            &style(skin_uvs(0.0, 48.0, 4.0, 12.0, 4.0), true, true),
         );
     }
 
@@ -227,13 +229,12 @@ pub fn build_scene(
                     texture,
                     cape_mesh,
                     Vec3::new(10.0, 16.0, 1.0),
-                    &inner_style(cape_uvs(0.0, 0.0, 10.0, 16.0, 1.0), true, true),
+                    &style(cape_uvs(0.0, 0.0, 10.0, 16.0, 1.0), true, false),
                 );
             }
             BackEquipment::Elytra => {
-                let elytra_group = root
-                    * Mat4::translation(Vec3::new(0.0, 0.0, -2.0))
-                    * Mat4::rotation_x(model.cape_rotation_x);
+                // The cape animation does not rotate the separate elytra object.
+                let elytra_group = root * Mat4::translation(Vec3::new(0.0, 0.0, -2.0));
                 let wing_angle_x = 0.261_799_4f32;
                 let left_wing = elytra_group
                     * Mat4::translation(Vec3::new(5.0, 0.0, 0.0))
@@ -246,7 +247,7 @@ pub fn build_scene(
                     texture,
                     left_wing,
                     Vec3::new(12.0, 22.0, 4.0),
-                    &inner_style(cape_uvs(22.0, 0.0, 10.0, 20.0, 2.0), true, true),
+                    &style(cape_uvs(22.0, 0.0, 10.0, 20.0, 2.0), true, false),
                 );
                 let right_wing = elytra_group
                     * Mat4::translation(Vec3::new(-5.0, 0.0, 0.0))
@@ -260,7 +261,7 @@ pub fn build_scene(
                     texture,
                     right_wing,
                     Vec3::new(12.0, 22.0, 4.0),
-                    &inner_style(cape_uvs(22.0, 0.0, 10.0, 20.0, 2.0), true, true),
+                    &style(cape_uvs(22.0, 0.0, 10.0, 20.0, 2.0), true, false),
                 );
             }
         }
@@ -281,4 +282,50 @@ pub fn build_scene(
         return Err(CoreError::Render("scene has no geometry".to_owned()));
     }
     Ok((scene, model_kind))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::texture::Texture;
+    use image::RgbaImage;
+
+    #[test]
+    fn only_limb_meshes_are_biased_and_elytra_does_not_inherit_cape_swing() {
+        let assets = SkinAssets {
+            skin: Texture::from_rgba(RgbaImage::new(64, 64)),
+            back: Some(Texture::from_rgba(RgbaImage::new(64, 32))),
+            display_name: None,
+        };
+        let mut options = RenderOptions {
+            back_equipment: BackEquipment::Elytra,
+            ..RenderOptions::default()
+        };
+        let (front, _) = build_scene(&assets, &options, View::Front).unwrap();
+        let (back, _) = build_scene(&assets, &options, View::Back).unwrap();
+        let biased = front
+            .meshes
+            .iter()
+            .map(|mesh| mesh.polygon_offset)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            biased,
+            [
+                false, false, false, false, true, true, true, true, true, true, true, true, false,
+                false
+            ]
+        );
+        assert!(!front.meshes[12].mirrored && front.meshes[13].mirrored);
+        for (front, back) in front.triangles[144..].iter().zip(&back.triangles[144..]) {
+            assert_eq!(front.positions, back.positions);
+            assert_eq!(front.uvs, back.uvs);
+        }
+        options.back_equipment = BackEquipment::Cape;
+        let (front, _) = build_scene(&assets, &options, View::Front).unwrap();
+        let (back, _) = build_scene(&assets, &options, View::Back).unwrap();
+        assert_ne!(
+            front.triangles[144].positions,
+            back.triangles[144].positions
+        );
+    }
 }

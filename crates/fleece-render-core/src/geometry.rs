@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::math::{Mat4, Vec2, Vec3};
 use crate::texture::Texture;
 
@@ -21,10 +23,22 @@ pub struct Sprite {
     pub max_width_ratio: f32,
 }
 
+/// A draw unit spanning a contiguous range of triangles with one material.
+#[derive(Clone, Debug)]
+pub struct Mesh {
+    pub triangles: Range<usize>,
+    pub center: Vec3,
+    pub polygon_offset: bool,
+    pub mirrored: bool,
+}
+
 #[derive(Default)]
 pub struct Scene {
     pub textures: Vec<Texture>,
     pub triangles: Vec<Triangle>,
+    /// Draw units in triangle order (sorted, non-overlapping ranges).
+    /// Triangles outside these ranges are standalone draw units.
+    pub meshes: Vec<Mesh>,
     pub sprites: Vec<Sprite>,
 }
 
@@ -118,6 +132,7 @@ pub struct BoxStyle {
     pub uvs: BoxUvs,
     pub double_sided: bool,
     pub alpha_blend: bool,
+    pub polygon_offset: bool,
 }
 
 pub fn push_box(
@@ -213,15 +228,20 @@ pub fn push_box(
                 p(1.0, -1.0, -1.0),
             ],
             [
-                style.uvs.bottom.top_left,
-                style.uvs.bottom.top_right,
+                // skinview3d assigns [bottom[0], bottom[1], bottom[3], bottom[2]]
+                // to the -Y face: its +Z edge samples the bottom texture row.
                 style.uvs.bottom.bottom_left,
                 style.uvs.bottom.bottom_right,
+                style.uvs.bottom.top_left,
+                style.uvs.bottom.top_right,
             ],
         ),
     ];
 
-    for (positions, uvs) in faces {
+    let start = scene.triangles.len();
+    // BoxGeometry visits +X, -X, +Y, -Y, +Z and -Z in that order.
+    for i in [2, 3, 4, 5, 0, 1] {
+        let (positions, uvs) = faces[i];
         let uvs = uvs.map(|uv| Vec2::new(uv.x, uv.y));
         for indices in [[0usize, 2, 1], [2, 3, 1]] {
             scene.triangles.push(Triangle {
@@ -237,6 +257,16 @@ pub fn push_box(
             });
         }
     }
+    let m = transform.0;
+    let x = Vec3::new(m[0], m[4], m[8]);
+    let y = Vec3::new(m[1], m[5], m[9]);
+    let z = Vec3::new(m[2], m[6], m[10]);
+    scene.meshes.push(Mesh {
+        triangles: start..scene.triangles.len(),
+        center: transform.transform_point(Vec3::ZERO),
+        polygon_offset: style.polygon_offset,
+        mirrored: x.cross(y).dot(z) < 0.0,
+    });
 }
 
 pub fn skin_uvs(u: f32, v: f32, width: f32, height: f32, depth: f32) -> BoxUvs {
@@ -245,4 +275,36 @@ pub fn skin_uvs(u: f32, v: f32, width: f32, height: f32, depth: f32) -> BoxUvs {
 
 pub fn cape_uvs(u: f32, v: f32, width: f32, height: f32, depth: f32) -> BoxUvs {
     BoxUvs::new(u, v, width, height, depth, 64.0, 32.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bottom_face_uv_flips_v_without_changing_winding() {
+        let mut scene = Scene::default();
+        push_box(
+            &mut scene,
+            TextureId(0),
+            Mat4::translation(Vec3::ZERO),
+            Vec3::new(8.0, 8.0, 8.0),
+            &BoxStyle {
+                uvs: skin_uvs(32.0, 0.0, 8.0, 8.0, 8.0),
+                double_sided: true,
+                alpha_blend: true,
+                polygon_offset: false,
+            },
+        );
+        for triangle in &scene.triangles[6..8] {
+            let [a, b, c] = triangle.positions;
+            assert!((b - a).cross(c - a).y < 0.0);
+            for (&p, uv) in triangle.positions.iter().zip(triangle.uvs) {
+                assert_eq!(p.y, -4.0);
+                let u = if p.x < 0.0 { 48.0 } else { 56.0 };
+                let v = if p.z < 0.0 { 0.0 } else { 8.0 };
+                assert_eq!(uv, Vec2::new(u / 64.0, v / 64.0));
+            }
+        }
+    }
 }

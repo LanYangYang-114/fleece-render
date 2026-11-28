@@ -101,6 +101,7 @@ pub struct RenderConfig {
 
 impl Default for RenderConfig {
     fn default() -> Self {
+        let options = RenderOptions::default();
         Self {
             backend: "auto".to_owned(),
             definition: 1.5,
@@ -109,12 +110,12 @@ impl Default for RenderConfig {
             panel_height: 670,
             fov: 70.0,
             zoom: 1.0,
-            target_y: 4.0,
-            name_tag_height: 4.0,
-            name_tag_y: 22.0,
-            name_tag_max_width_ratio: 0.80,
+            target_y: options.target_y,
+            name_tag_height: options.name_tag_height,
+            name_tag_y: options.name_tag_y,
+            name_tag_max_width_ratio: options.name_tag_max_width_ratio,
             shadow: true,
-            supersample: 2,
+            supersample: options.supersample,
             timeout_seconds: 30.0,
             max_texture_bytes: 8 * 1024 * 1024,
         }

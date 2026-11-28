@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use image::{ImageFormat, Rgba, RgbaImage};
 
+use crate::antialias::smooth_edges;
 use crate::avatar::AvatarStyle;
 use crate::backend::{BackendKind, CpuBackend, RenderBackend};
 use crate::camera::Camera;
@@ -16,8 +17,9 @@ use crate::types::{
     Parts, RenderInfo, RenderOptions, RenderOutput, RenderedImage, SkinAssets, View,
 };
 
-const FRONT_CAMERA: Vec3 = Vec3::new(17.9, 19.4, 37.6);
-const BACK_CAMERA: Vec3 = Vec3::new(-19.0, 18.1, -37.8);
+// SkinRenderMC frames both views on the same logical canvas, independent of DPR.
+const FRONT_CAMERA: Vec3 = Vec3::new(13.8, 14.9, 28.9);
+const BACK_CAMERA: Vec3 = Vec3::new(-14.6, 13.9, -29.1);
 
 pub trait RenderStyle: Send + Sync {
     fn id(&self) -> &'static str;
@@ -307,13 +309,15 @@ impl RenderEngine {
             View::Front => FRONT_CAMERA / options.zoom,
             View::Back => BACK_CAMERA / options.zoom,
         };
-        let camera = Camera::new(
+        let mut camera = Camera::new(
             camera_position,
             Vec3::new(0.0, options.target_y, 0.0),
             options.fov,
             internal_width,
             internal_height,
         );
+        // Use the logical canvas aspect, not the rounded PNG dimensions.
+        camera.aspect = options.panel_width as f32 / options.panel_height as f32;
         let rendered = backend.render(scene, &camera, internal_width, internal_height)?;
         let panel = if supersample == 1 {
             rendered
@@ -326,7 +330,7 @@ impl RenderEngine {
             )
         };
         let composite = composite_panel(
-            &panel,
+            &smooth_edges(&panel),
             options.transparent,
             options.shadow,
             options.definition,
@@ -368,21 +372,24 @@ fn composite_panel(
             .pixels()
             .map(|pixel| pixel[3] as f32 / 255.0)
             .collect();
-        let radius = (7.0 * definition).round().max(1.0) as i32;
-        let blurred = box_blur_alpha(&alpha, width as usize, height as usize, radius);
-        let offset_y = (7.0 * definition).round() as i32;
-        for y in 0..height as i32 {
-            let src_y = y - offset_y;
-            if src_y < 0 || src_y >= height as i32 {
-                continue;
-            }
-            for x in 0..width {
-                let shadow_alpha = blurred[src_y as usize * width as usize + x as usize] * 0.30;
-                if shadow_alpha <= 0.0 {
-                    continue;
+        // CSS drop-shadow(0px 7px 10px rgba(0, 0, 0, .3)). The blur length
+        // is a Gaussian standard deviation in logical canvas pixels.
+        let blurred = gaussian_shadow(alpha, width as usize, height as usize, 10.0 * definition);
+        let offset_y = 7.0 * definition;
+        let shift = offset_y.floor() as i32;
+        let fraction = offset_y.fract();
+        for (x, y, dst) in output.enumerate_pixels_mut() {
+            let src_y = y as i32 - shift;
+            let sample = |row: i32| {
+                if row >= 0 && row < height as i32 {
+                    blurred[row as usize * width as usize + x as usize]
+                } else {
+                    0.0
                 }
-                let dst = output.get_pixel_mut(x, y as u32);
-                *dst = blend_pixel(*dst, [0, 0, 0, (shadow_alpha * 255.0).round() as u8]);
+            };
+            let opacity = (sample(src_y) * (1.0 - fraction) + sample(src_y - 1) * fraction) * 0.3;
+            if opacity > 0.0 {
+                *dst = blend_pixel(*dst, [0, 0, 0, (opacity * 255.0).round() as u8]);
             }
         }
     }
@@ -393,39 +400,60 @@ fn composite_panel(
     output
 }
 
-fn box_blur_alpha(input: &[f32], width: usize, height: usize, radius: i32) -> Vec<f32> {
-    let mut horizontal = vec![0.0f32; input.len()];
-    let mut output = vec![0.0f32; input.len()];
-    for y in 0..height {
-        let mut sum = 0.0;
-        let row = y * width;
-        for x in -radius..=radius {
-            let xx = x.clamp(0, width as i32 - 1) as usize;
-            sum += input[row + xx];
-        }
-        let divisor = (radius * 2 + 1) as f32;
-        for x in 0..width {
-            horizontal[row + x] = sum / divisor;
-            let remove = (x as i32 - radius).clamp(0, width as i32 - 1) as usize;
-            let add = (x as i32 + radius + 1).clamp(0, width as i32 - 1) as usize;
-            sum += input[row + add] - input[row + remove];
+fn gaussian_shadow(mut alpha: Vec<f32>, width: usize, height: usize, sigma: f32) -> Vec<f32> {
+    // Three separable box passes give a linear-time Gaussian approximation.
+    // Fractional end weights make the variance continuous in definition.
+    let variance = sigma * sigma / 3.0;
+    let r = ((1.0 + 12.0 * variance).sqrt() * 0.5 - 0.5).floor();
+    let full_variance = r * (r + 1.0) / 3.0;
+    let edge_weight =
+        (variance - full_variance) * (2.0 * r + 1.0) / (2.0 * ((r + 1.0) * (r + 1.0) - variance));
+    let mut horizontal = vec![0.0; alpha.len()];
+    let kernel = BlurKernel {
+        radius: r as i32,
+        edge_weight,
+    };
+    for _ in 0..3 {
+        kernel.apply_axis(&alpha, &mut horizontal, (width, height), (1, width));
+        kernel.apply_axis(&horizontal, &mut alpha, (height, width), (width, 1));
+    }
+    alpha
+}
+
+struct BlurKernel {
+    radius: i32,
+    edge_weight: f32,
+}
+
+impl BlurKernel {
+    fn apply_axis(
+        &self,
+        from: &[f32],
+        to: &mut [f32],
+        (length, lines): (usize, usize),
+        (pixel_stride, line_stride): (usize, usize),
+    ) {
+        let radius = self.radius;
+        let divisor = (2 * radius + 1) as f32 + 2.0 * self.edge_weight;
+        for line in 0..lines {
+            let start = line * line_stride;
+            let get = |i: i32| {
+                if (0..length as i32).contains(&i) {
+                    from[start + i as usize * pixel_stride]
+                } else {
+                    0.0
+                }
+            };
+            let mut sum: f32 = (-radius..=radius).map(get).sum();
+            for i in 0..length as i32 {
+                let left = get(i - radius - 1);
+                let right = get(i + radius + 1);
+                to[start + i as usize * pixel_stride] =
+                    (sum + (left + right) * self.edge_weight) / divisor;
+                sum += right - get(i - radius);
+            }
         }
     }
-    for x in 0..width {
-        let mut sum = 0.0;
-        for y in -radius..=radius {
-            let yy = y.clamp(0, height as i32 - 1) as usize;
-            sum += horizontal[yy * width + x];
-        }
-        let divisor = (radius * 2 + 1) as f32;
-        for y in 0..height {
-            output[y * width + x] = sum / divisor;
-            let remove = (y as i32 - radius).clamp(0, height as i32 - 1) as usize;
-            let add = (y as i32 + radius + 1).clamp(0, height as i32 - 1) as usize;
-            sum += horizontal[add * width + x] - horizontal[remove * width + x];
-        }
-    }
-    output
 }
 
 fn join_panels(front: &RgbaImage, back: &RgbaImage) -> Result<RgbaImage> {

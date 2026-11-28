@@ -263,6 +263,30 @@ curl -i https://render.example.com/ -H "Authorization: Bearer $FLEECE_RENDER_TOK
 
 同一选项通常按命令行、环境变量、配置文件的顺序取值。日志过滤器优先使用 `RUST_LOG`。`render.backend` 默认是 `auto`，选择规则见[可选 GPU 后端](#可选-gpu-后端)。`render.transparent = true` 将默认背景设为透明，可由单次请求覆盖。
 
+### 出站代理与第三方玩家查询接口
+
+`[network]` 中的 `bypass_http_proxy` 默认是 `false`，服务遵循进程环境中的 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 和 `NO_PROXY`；没有设置代理时直接连接。设为 `true` 后，所有出站 HTTP 请求均直连，包括 Mojang、LittleSkin、远程纹理下载和启动预热。此开关控制的是**正向代理**，不会禁用下面配置的反向代理地址。
+
+如果要改用自己的反向代理或兼容的第三方玩家查询服务，在已加载的配置文件中修改 `[network]`，然后重启：
+
+```toml
+[network]
+bypass_http_proxy = false
+mojang_api_url = "https://profiles.example.com/mojang"
+mcskin_api_url = "https://profiles.example.com/yggdrasil"
+# mojang_api_token = ""
+# mcskin_api_token = ""
+```
+
+两个 API 基址可以单独设置。省略 `mojang_api_url` 时，玩家名查询仍请求 `api.mojang.com`，UUID 档案仍请求 `sessionserver.mojang.com`；省略 `mcskin_api_url` 时，仍使用 `https://littleskin.cn/api/yggdrasil`。服务在配置的基址后追加相应路径，保留基址上的路径前缀：
+
+| 查询源 | 玩家名查 UUID | UUID 查档案 |
+| --- | --- | --- |
+| Mojang | `GET /users/profiles/minecraft/{name}` | `GET /session/minecraft/profile/{uuid}` |
+| LittleSkin（`mcskin_*`） | `POST /api/profiles/minecraft`，JSON 正文如 `["Dream"]` | `GET /sessionserver/session/minecraft/profile/{uuid}` |
+
+第三方查询接口须返回与对应原接口兼容的 JSON。基址必须是无用户名密码、查询参数或片段的 HTTP(S) URL。只有第三方接口要求认证时才设置对应的 `*_api_token`；非空 token 必须搭配第三方基址，并以 `Authorization: Bearer <token>` 随该查询源的资料请求发送。不要向纹理服务复用这些 token，也不要提交含真实 token 的配置；使用 token 时建议通过 HTTPS 连接可信的第三方服务。皮肤和披风仍按档案 JSON 返回的地址下载，不会被改写到 API 基址，也不会携带查询 token。
+
 ### 启用 Bearer 认证
 
 在实际使用的配置文件中设置：

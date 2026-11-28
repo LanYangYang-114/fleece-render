@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use base64::Engine as _;
+use reqwest::RequestBuilder;
 use serde_json::{Value, json};
-use url::form_urlencoded;
 
 use crate::config::AppConfig;
 use crate::error::{ApiError, ApiResult};
@@ -63,12 +63,17 @@ impl ProfileSource {
     }
 }
 
+/// Fetch a player using the supplied HTTP client; callers choose its proxy policy.
 pub async fn fetch_profile(
     client: &reqwest::Client,
     config: &AppConfig,
     source: ProfileSource,
     player: &str,
 ) -> ApiResult<PlayerProfile> {
+    config
+        .network
+        .validate_profile_upstreams()
+        .map_err(|error| ApiError::internal(error.to_string()))?;
     let uuid = normalize_uuid(player);
     let uuid = match uuid {
         Some(uuid) => uuid,
@@ -81,24 +86,23 @@ pub async fn fetch_profile(
             }
         }
     };
-    let response = match source {
-        ProfileSource::Mojang => {
-            get_json(
-                client,
-                config,
-                &format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}"),
-            )
-            .await?
-        }
-        ProfileSource::LittleSkin => get_json(
-            client,
-            config,
-            &format!(
-                "https://littleskin.cn/api/yggdrasil/sessionserver/session/minecraft/profile/{uuid}"
-            ),
-        )
-        .await?,
+    let (base, route) = match source {
+        ProfileSource::Mojang => (
+            config.network.mojang_session_base(),
+            "session/minecraft/profile",
+        ),
+        ProfileSource::LittleSkin => (
+            config.network.mcskin_base(),
+            "sessionserver/session/minecraft/profile",
+        ),
     };
+    let response = get_json(
+        client,
+        config,
+        source,
+        &format!("{}/{route}/{uuid}", base.trim_end_matches('/')),
+    )
+    .await?;
     let response = response.ok_or_else(|| {
         ApiError::player_not_found(format!("{} has no profile for UUID {uuid}", source.id()))
     })?;
@@ -110,11 +114,13 @@ async fn mojang_name_to_uuid(
     config: &AppConfig,
     name: &str,
 ) -> ApiResult<String> {
-    let encoded: String = form_urlencoded::byte_serialize(name.as_bytes()).collect();
+    // fetch_profile has already restricted the name to URL-safe ASCII characters.
+    let base = config.network.mojang_name_base().trim_end_matches('/');
     let response = get_json(
         client,
         config,
-        &format!("https://api.mojang.com/users/profiles/minecraft/{encoded}"),
+        ProfileSource::Mojang,
+        &format!("{base}/users/profiles/minecraft/{name}"),
     )
     .await?;
     let value = response.ok_or_else(|| {
@@ -133,13 +139,16 @@ async fn littleskin_name_to_uuid(
     config: &AppConfig,
     name: &str,
 ) -> ApiResult<String> {
-    let response = client
-        .post("https://littleskin.cn/api/yggdrasil/api/profiles/minecraft")
-        .json(&json!([name]))
-        .timeout(profile_timeout(config))
-        .send()
-        .await
-        .map_err(|error| ApiError::upstream(format!("LittleSkin lookup failed: {error}")))?;
+    let base = config.network.mcskin_base().trim_end_matches('/');
+    let response = profile_request(
+        client.post(format!("{base}/api/profiles/minecraft")),
+        config,
+        ProfileSource::LittleSkin,
+    )
+    .json(&json!([name]))
+    .send()
+    .await
+    .map_err(|error| ApiError::upstream(format!("LittleSkin lookup failed: {error}")))?;
     if response.status() == reqwest::StatusCode::NO_CONTENT
         || response.status() == reqwest::StatusCode::NOT_FOUND
     {
@@ -183,12 +192,10 @@ async fn read_profile_body(response: reqwest::Response) -> ApiResult<Vec<u8>> {
 async fn get_json(
     client: &reqwest::Client,
     config: &AppConfig,
+    source: ProfileSource,
     url: &str,
 ) -> ApiResult<Option<Value>> {
-    let response = client
-        .get(url)
-        .header("Accept", "application/json")
-        .timeout(profile_timeout(config))
+    let response = profile_request(client.get(url), config, source)
         .send()
         .await
         .map_err(|error| ApiError::upstream(format!("profile request failed: {error}")))?;
@@ -281,8 +288,24 @@ fn profile_from_response(
     })
 }
 
-fn profile_timeout(config: &AppConfig) -> Duration {
-    Duration::from_secs_f64(config.network.profile_timeout_seconds)
+fn profile_request(
+    request: RequestBuilder,
+    config: &AppConfig,
+    source: ProfileSource,
+) -> RequestBuilder {
+    let token = match source {
+        ProfileSource::Mojang => config.network.mojang_api_token.as_deref(),
+        ProfileSource::LittleSkin => config.network.mcskin_api_token.as_deref(),
+    };
+    let request = request
+        .header("Accept", "application/json")
+        .timeout(Duration::from_secs_f64(
+            config.network.profile_timeout_seconds,
+        ));
+    match token.filter(|token| !token.is_empty()) {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    }
 }
 
 pub fn normalize_uuid(value: &str) -> Option<String> {

@@ -4,6 +4,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use fleece_render_core::{BackendKind, RenderOptions};
 use serde::Deserialize;
+use url::Url;
+
+const MOJANG_NAME_API: &str = "https://api.mojang.com";
+const MOJANG_SESSION_API: &str = "https://sessionserver.mojang.com";
+const MCSKIN_API: &str = "https://littleskin.cn/api/yggdrasil";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -48,17 +53,20 @@ impl ServerConfig {
         if self.auth_token.is_empty() {
             return Ok(());
         }
-        // RFC 6750 b64token: one or more token characters, then optional '=' padding.
-        let token = self.auth_token.trim_end_matches('=');
-        if token.is_empty()
-            || !token
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
-        {
+        if !valid_bearer_token(&self.auth_token) {
             anyhow::bail!("server.auth_token must be empty or a valid Bearer token");
         }
         Ok(())
     }
+}
+
+fn valid_bearer_token(token: &str) -> bool {
+    // RFC 6750 b64token: one or more token characters, then optional '=' padding.
+    let unpadded = token.trim_end_matches('=');
+    !unpadded.is_empty()
+        && unpadded
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
 }
 
 impl Default for ServerConfig {
@@ -148,12 +156,32 @@ impl RenderConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct NetworkConfig {
     pub profile_timeout_seconds: f64,
     pub texture_timeout_seconds: f64,
     pub user_agent: String,
+    pub bypass_http_proxy: bool,
+    pub mojang_api_url: Option<String>,
+    pub mojang_api_token: Option<String>,
+    pub mcskin_api_url: Option<String>,
+    pub mcskin_api_token: Option<String>,
+}
+
+impl fmt::Debug for NetworkConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NetworkConfig")
+            .field("profile_timeout_seconds", &self.profile_timeout_seconds)
+            .field("texture_timeout_seconds", &self.texture_timeout_seconds)
+            .field("user_agent", &self.user_agent)
+            .field("bypass_http_proxy", &self.bypass_http_proxy)
+            .field("mojang_api_url", &self.mojang_api_url)
+            .field("mojang_api_token", &"[redacted]")
+            .field("mcskin_api_url", &self.mcskin_api_url)
+            .field("mcskin_api_token", &"[redacted]")
+            .finish()
+    }
 }
 
 impl Default for NetworkConfig {
@@ -162,7 +190,72 @@ impl Default for NetworkConfig {
             profile_timeout_seconds: 15.0,
             texture_timeout_seconds: 20.0,
             user_agent: format!("fleece-render/{}", env!("CARGO_PKG_VERSION")),
+            bypass_http_proxy: false,
+            mojang_api_url: None,
+            mojang_api_token: None,
+            mcskin_api_url: None,
+            mcskin_api_token: None,
         }
+    }
+}
+
+impl NetworkConfig {
+    pub(crate) fn mojang_name_base(&self) -> &str {
+        self.mojang_api_url.as_deref().unwrap_or(MOJANG_NAME_API)
+    }
+
+    pub(crate) fn mojang_session_base(&self) -> &str {
+        self.mojang_api_url.as_deref().unwrap_or(MOJANG_SESSION_API)
+    }
+
+    pub(crate) fn mcskin_base(&self) -> &str {
+        self.mcskin_api_url.as_deref().unwrap_or(MCSKIN_API)
+    }
+
+    pub(crate) fn validate_profile_upstreams(&self) -> Result<()> {
+        for (prefix, url, token) in [
+            ("mojang", &self.mojang_api_url, &self.mojang_api_token),
+            ("mcskin", &self.mcskin_api_url, &self.mcskin_api_token),
+        ] {
+            let url = url
+                .as_deref()
+                .map(|value| {
+                    Url::parse(value)
+                        .ok()
+                        .filter(|url| {
+                            value == value.trim()
+                                && !value.chars().any(char::is_control)
+                                && matches!(url.scheme(), "http" | "https")
+                                && url.host().is_some()
+                                && url.username().is_empty()
+                                && url.password().is_none()
+                                && url.query().is_none()
+                                && url.fragment().is_none()
+                        })
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "network.{prefix}_api_url must be an HTTP(S) base URL without credentials, query, or fragment"
+                            )
+                        })
+                })
+                .transpose()?;
+            if let Some(token) = token.as_deref().filter(|token| !token.is_empty()) {
+                if !valid_bearer_token(token) {
+                    anyhow::bail!("network.{prefix}_api_token must be a valid Bearer token");
+                }
+                if url.as_ref().and_then(Url::host_str).is_none_or(|host| {
+                    matches!(
+                        host.trim_end_matches('.'),
+                        "api.mojang.com" | "sessionserver.mojang.com" | "littleskin.cn"
+                    )
+                }) {
+                    anyhow::bail!(
+                        "network.{prefix}_api_token requires a third-party network.{prefix}_api_url"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -207,6 +300,7 @@ impl AppConfig {
 
     fn validate(&self) -> Result<()> {
         self.server.validate_auth_token()?;
+        self.network.validate_profile_upstreams()?;
         if self.server.port == 0 {
             anyhow::bail!("server.port must be non-zero");
         }
@@ -262,6 +356,71 @@ mod tests {
             assert_eq!(
                 error,
                 "server.auth_token must be empty or a valid Bearer token"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_upstreams_default_to_original_endpoints_without_tokens() {
+        let config: AppConfig = toml::from_str("").unwrap();
+        let network = &config.network;
+        assert!(!network.bypass_http_proxy);
+        assert_eq!(network.mojang_name_base(), MOJANG_NAME_API);
+        assert_eq!(network.mojang_session_base(), MOJANG_SESSION_API);
+        assert_eq!(network.mcskin_base(), MCSKIN_API);
+        assert!(network.mojang_api_token.is_none());
+        assert!(network.mcskin_api_token.is_none());
+        config.validate().unwrap();
+    }
+
+    #[test]
+    fn upstream_tokens_require_third_party_base_urls_and_are_redacted() {
+        for (provider, official) in [("mojang", MOJANG_SESSION_API), ("mcskin", MCSKIN_API)] {
+            let token = format!("{provider}_api_token = 'my-upstream-secret'");
+            for url in [None, Some(official)] {
+                let base = url
+                    .map(|url| format!("{provider}_api_url = '{url}'"))
+                    .unwrap_or_default();
+                let config: AppConfig =
+                    toml::from_str(&format!("[network]\n{base}\n{token}")).unwrap();
+                let error = config.validate().unwrap_err().to_string();
+                assert!(error.contains(&format!("{provider}_api_token")));
+                assert!(!error.contains("my-upstream-secret"));
+                assert!(!format!("{config:?}").contains("my-upstream-secret"));
+            }
+        }
+        let config: AppConfig = toml::from_str(
+            "[network]\nmcskin_api_url = 'https://example.test/yggdrasil'\nmcskin_api_token = 'not valid'",
+        )
+        .unwrap();
+        assert!(
+            config
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("Bearer")
+        );
+    }
+
+    #[test]
+    fn invalid_profile_base_urls_are_rejected() {
+        for url in [
+            "",
+            "/relative/path",
+            "ftp://example.test/api",
+            "https://user:secret@example.test/api",
+            "https://example.test/api?token=secret",
+            "https://example.test/api#path",
+            "https://example.test/api ",
+        ] {
+            let config: AppConfig =
+                toml::from_str(&format!("[network]\nmojang_api_url = '{url}'")).unwrap();
+            assert!(
+                config
+                    .validate()
+                    .unwrap_err()
+                    .to_string()
+                    .contains("mojang_api_url")
             );
         }
     }

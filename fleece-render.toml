@@ -111,8 +111,25 @@ profile_timeout_seconds = 15.0
 # 远程皮肤或披风下载超时时间（秒）。
 texture_timeout_seconds = 20.0
 
-# Mojang and texture requests always bypass HTTP(S)_PROXY; this behavior is not configurable.
-# Mojang 和纹理请求始终不经过 HTTP(S)_PROXY；此行为不可配置。
+# Bypass outbound HTTP proxies for all upstream requests, including profile lookups and texture downloads. False honors proxy environment variables.
+# 是否让所有出站请求（包括玩家资料查询和纹理下载）绕过 HTTP 代理。false 时遵循代理环境变量。
+bypass_http_proxy = false
+
+# Optional third-party base URL for both Mojang lookup routes; omit to use the original Mojang hosts.
+# 两条 Mojang 查询路由共用的第三方 API 基址；省略时使用原有 Mojang 地址。
+# mojang_api_url = "https://profiles.example.com/mojang"
+
+# Optional Bearer token for the custom Mojang query API only; omit if the third-party API does not require authentication.
+# 仅用于自定义 Mojang 查询接口的可选 Bearer token；第三方接口无需认证时省略。
+# mojang_api_token = ""
+
+# Optional third-party Yggdrasil base URL for the LittleSkin provider; omit to use the original LittleSkin API.
+# LittleSkin 查询源的第三方 Yggdrasil API 基址；省略时使用原有 LittleSkin 接口。
+# mcskin_api_url = "https://profiles.example.com/yggdrasil"
+
+# Optional Bearer token for the custom LittleSkin query API only; omit if the third-party API does not require authentication.
+# 仅用于自定义 LittleSkin 查询接口的可选 Bearer token；第三方接口无需认证时省略。
+# mcskin_api_token = ""
 
 # Optional User-Agent override. If omitted, use fleece-render/<version>.
 # 可选的 User-Agent 覆盖项；省略时使用 fleece-render/<版本号>。

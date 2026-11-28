@@ -67,6 +67,8 @@ HTTP request
   -> TraceLayer 记录状态码、响应大小和耗时
 ```
 
+出站 HTTP 共用同一个 `reqwest::Client`，代理策略由 `network.bypass_http_proxy` 控制。玩家资料查询可切换到兼容的第三方基址，Bearer token 仅添加到对应查询源的资料请求，不进入客户端默认请求头、纹理下载或预热。配置见[部署指南](DEPLOYMENT.md#出站代理与第三方玩家查询接口)。
+
 渲染在 `tokio::task::spawn_blocking` 中运行，`Semaphore` 默认限制同时运行的渲染任务为 4。即使 HTTP 超时，任务也会持有并发名额直到实际退出。
 
 错误响应规范化层位于认证、CORS 和请求体限制之外、访问日志之内，覆盖提取器拒绝和路由回退；不改变认证与 CORS 的先后顺序。已由 `ApiError` 生成的响应通过内部标记保留原有错误详情；框架拒绝保留原 HTTP 状态码，替换为相同的 `code` / `message` / `details` 结构，同时保留 `Allow`、CORS、认证和缓存控制头，不读取被拒绝的原响应体。查询参数兼容大小写和 `1/0`、`yes/no` 等布尔写法，JSON 请求字段类型不变。

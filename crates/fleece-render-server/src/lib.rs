@@ -45,16 +45,21 @@ struct CachedProfile {
 impl AppState {
     pub fn new(config: AppConfig) -> Result<Self> {
         config.server.validate_auth_token()?;
+        config.network.validate_profile_upstreams()?;
         let backend = config.render.backend_kind()?;
         let engine =
             RenderEngine::new(backend).with_context(|| "failed to initialize rendering engine")?;
         let client = Client::builder()
-            .no_proxy()
             .user_agent(config.network.user_agent.clone())
             .connect_timeout(Duration::from_secs(10))
-            .pool_idle_timeout(Duration::from_secs(90))
-            .build()
-            .context("failed to initialize HTTP client")?;
+            .pool_idle_timeout(Duration::from_secs(90));
+        let client = if config.network.bypass_http_proxy {
+            client.no_proxy()
+        } else {
+            client
+        }
+        .build()
+        .context("failed to initialize HTTP client")?;
         Ok(Self {
             renders: Arc::new(Semaphore::new(config.server.render_concurrency)),
             client,
@@ -66,33 +71,39 @@ impl AppState {
         })
     }
 
-    /// Warm DNS/TLS/connection pools without blocking startup or failing if
-    /// the machine is offline. Mojang remains direct (no proxy), matching the
-    /// actual request path used by the providers.
+    /// Warm connection pools with the same upstream bases and proxy policy as
+    /// normal requests, without blocking startup or sending API credentials.
     pub fn warmup_network(&self) {
         let client = self.client.clone();
+        let config = self.config.clone();
         tokio::spawn(async move {
             let started = Instant::now();
             let timeout = Duration::from_secs(5);
-            let (a, b, c, d) = tokio::join!(
-                client
-                    .get("https://api.mojang.com/")
-                    .timeout(timeout)
-                    .send(),
-                client
-                    .get("https://sessionserver.mojang.com/")
-                    .timeout(timeout)
-                    .send(),
+            let mut bases = vec![
+                config.network.mojang_name_base(),
+                config.network.mojang_session_base(),
+                config.network.mcskin_base(),
+            ];
+            bases.sort_unstable();
+            bases.dedup();
+            let mut probes = tokio::task::JoinSet::new();
+            for base in bases {
+                let client = client.clone();
+                let base = base.to_owned();
+                probes.spawn(async move { client.get(base).timeout(timeout).send().await.is_ok() });
+            }
+            probes.spawn(async move {
                 client
                     .get("http://textures.minecraft.net/")
                     .timeout(timeout)
-                    .send(),
-                client.get("https://littleskin.cn/").timeout(timeout).send(),
-            );
-            let successful = [a, b, c, d]
-                .into_iter()
-                .filter(|result| result.is_ok())
-                .count();
+                    .send()
+                    .await
+                    .is_ok()
+            });
+            let mut successful = 0;
+            while let Some(result) = probes.join_next().await {
+                successful += usize::from(matches!(result, Ok(true)));
+            }
             tracing::info!(
                 successful,
                 elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
